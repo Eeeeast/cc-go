@@ -1,0 +1,8 @@
+func circleArea(r int) int {
+    return 314 * r * r / 100;
+}
+
+func main() {
+    var r int = fmt.ReadInt();
+    fmt.Println(circleArea(r));
+}

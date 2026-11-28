@@ -1,0 +1,9 @@
+func greet() {
+    fmt.Println(1);
+    return;
+}
+
+func main() {
+    greet();
+    fmt.Println(42);
+}
