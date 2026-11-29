@@ -1,0 +1,8 @@
+func foo() {
+    fmt.Println(1);
+}
+
+func main() {
+    var foo int = 5;
+    foo();
+}

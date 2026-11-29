@@ -272,6 +272,7 @@ func TestGenerateErrors(t *testing.T) {
 		{"int func missing return", "func f() int { } func main() {}"},
 		{"void func with return value", "func f() { return 1; } func main() {}"},
 		{"int func with bare return", "func f() int { return; } func main() {}"},
+		{"call shadowed func", "func foo() {} func main() { var foo int; foo(); }"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
