@@ -290,38 +290,38 @@ func TestLexerAPI(t *testing.T) {
 
 	t.Run("read string", func(t *testing.T) {
 		lx := NewLexer(`"hello"`, "")
-		got, err := lx.ReadString()
+		got, err := lx.readString()
 		require.NoError(t, err)
 		require.Equal(t, `"hello"`, got)
 	})
 
 	t.Run("read numeric", func(t *testing.T) {
 		lx := NewLexer("123abc", "")
-		got := lx.ReadNumeric()
+		got := lx.radNumeric()
 		require.Equal(t, "123", got)
 
 		lx = NewLexer("abc", "")
-		got = lx.ReadNumeric()
+		got = lx.radNumeric()
 		require.Empty(t, got)
 	})
 
 	t.Run("match char fail", func(t *testing.T) {
-		require.False(t, NewLexer("abc", "").MatchChar('z'))
+		require.False(t, NewLexer("abc", "").matchChar('z'))
 	})
 
 	t.Run("peek chars fail", func(t *testing.T) {
-		require.False(t, NewLexer("ab", "").PeekChars([]rune{'a', 'b', 'c'}))
+		require.False(t, NewLexer("ab", "").peekChars([]rune{'a', 'b', 'c'}))
 	})
 
 	t.Run("eat at eof", func(t *testing.T) {
-		require.Equal(t, rune(0), NewLexer("", "").EatCh())
+		require.Equal(t, rune(0), NewLexer("", "").eatCh())
 	})
 
 	t.Run("multibyte rune takes one column", func(t *testing.T) {
 		lx := NewLexer("яя", "")
-		lx.EatCh()
+		lx.eatCh()
 		require.Equal(t, 2, lx.colNo)
-		lx.EatCh()
+		lx.eatCh()
 		require.Equal(t, 3, lx.colNo)
 	})
 }

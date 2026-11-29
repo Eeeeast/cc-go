@@ -153,9 +153,10 @@ func (n *BinaryExpr) Accept(v Visitor) error { return v.VisitBinaryExpr(n) }
 func (n *BinaryExpr) exprNode()              {}
 
 type CallExpr struct {
-	Callee string
-	Args   []Expr
-	SrcPos lex.SrcPos
+	Callee        string
+	Args          []Expr
+	Parenthesized bool
+	SrcPos        lex.SrcPos
 }
 
 func (n *CallExpr) Pos() lex.SrcPos        { return n.SrcPos }

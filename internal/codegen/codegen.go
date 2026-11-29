@@ -86,17 +86,19 @@ func New() *VMCodegen {
 }
 
 func Generate(prog *ast.Program) (*vm.Program, error) {
-	return New().Generate(prog)
+	return New().generate(prog)
 }
 
-func (g *VMCodegen) Generate(prog *ast.Program) (*vm.Program, error) {
+func (g *VMCodegen) generate(prog *ast.Program) (*vm.Program, error) {
 	g.code = nil
 	g.fnInfos = nil
 	g.globals = make(map[string]int)
 	g.funcs = make(map[string]funcSymbol)
 	g.curFunc = nil
+	g.lastType = typeVoid
 
-	if err := prog.Accept(g); err != nil {
+	err := prog.Accept(g)
+	if err != nil {
 		return nil, err
 	}
 
@@ -115,7 +117,6 @@ func (g *VMCodegen) VisitProgram(n *ast.Program) error {
 	var globalVars []*ast.VarDecl
 	var funcDecls []*ast.FuncDecl
 
-	// Проход 1: регистрация всех глобальных переменных и сигнатур функций.
 	for _, decl := range n.Decls {
 		switch d := decl.(type) {
 		case *ast.VarDecl:
@@ -169,18 +170,18 @@ func (g *VMCodegen) VisitProgram(n *ast.Program) error {
 		return newCompileError(n.SrcPos, "missing entry point function 'main'")
 	}
 
-	// Проход 2: инициализация глобальных переменных, вызов main и остановка ВМ.
 	for _, gv := range globalVars {
-		if err := gv.Accept(g); err != nil {
+		err := gv.Accept(g)
+		if err != nil {
 			return err
 		}
 	}
 	g.emit(vm.OpCall, int64(mainSym.index), n.SrcPos)
 	g.emit(vm.OpHalt, 0, n.SrcPos)
 
-	// Компиляция тел всех пользовательских функций.
 	for _, fn := range funcDecls {
-		if err := fn.Accept(g); err != nil {
+		err := fn.Accept(g)
+		if err != nil {
 			return err
 		}
 	}
@@ -189,26 +190,25 @@ func (g *VMCodegen) VisitProgram(n *ast.Program) error {
 }
 
 func (g *VMCodegen) VisitVarDecl(n *ast.VarDecl) error {
-	// Глобальная переменная: слот уже выделен в проходе 1.
 	if g.curFunc == nil {
 		if n.Init == nil {
-			return nil // нулевое значение 0 уже записано при создании v.globals
+			return nil
 		}
-		if err := g.emitIntExpr(n.Init); err != nil {
+		err := g.emitIntExpr(n.Init)
+		if err != nil {
 			return err
 		}
 		g.emit(vm.OpStoreGlobal, int64(g.globals[n.Name]), n.SrcPos)
 		return nil
 	}
 
-	// Локальная переменная.
 	if reservedNames[n.Name] {
 		return newCompileError(n.SrcPos, "cannot declare variable with reserved name %q", n.Name)
 	}
 
-	// Сначала вычисляем инициализатор (имя новой переменной ещё не в области видимости).
 	if n.Init != nil {
-		if err := g.emitIntExpr(n.Init); err != nil {
+		err := g.emitIntExpr(n.Init)
+		if err != nil {
 			return err
 		}
 	} else {
@@ -232,7 +232,6 @@ func (g *VMCodegen) VisitFuncDecl(n *ast.FuncDecl) error {
 	sym := g.funcs[n.Name]
 	g.fnInfos[sym.index].Addr = len(g.code)
 
-	// Параметры и корневой блок тела функции образуют одну область видимости.
 	rootScope := make(map[string]int, len(n.Params))
 	ctx := &funcContext{
 		decl:   n,
@@ -254,9 +253,9 @@ func (g *VMCodegen) VisitFuncDecl(n *ast.FuncDecl) error {
 	g.curFunc = ctx
 	defer func() { g.curFunc = nil }()
 
-	// Обходим инструкции тела напрямую, не создавая лишнюю вложенную область для внешнего блока.
 	for _, stmt := range n.Body.Stmts {
-		if err := stmt.Accept(g); err != nil {
+		err := stmt.Accept(g)
+		if err != nil {
 			return err
 		}
 	}
@@ -280,7 +279,8 @@ func (g *VMCodegen) VisitBlockStmt(n *ast.BlockStmt) error {
 	}()
 
 	for _, stmt := range n.Stmts {
-		if err := stmt.Accept(g); err != nil {
+		err := stmt.Accept(g)
+		if err != nil {
 			return err
 		}
 	}
@@ -292,7 +292,8 @@ func (g *VMCodegen) VisitAssignStmt(n *ast.AssignStmt) error {
 	if !ok {
 		return newCompileError(n.SrcPos, "undeclared variable %q", n.Name)
 	}
-	if err := g.emitIntExpr(n.Value); err != nil {
+	err := g.emitIntExpr(n.Value)
+	if err != nil {
 		return err
 	}
 	if isLocal {
@@ -315,7 +316,8 @@ func (g *VMCodegen) VisitReturnStmt(n *ast.ReturnStmt) error {
 	if n.Value == nil {
 		return newCompileError(n.SrcPos, "function %q must return an int value", g.curFunc.decl.Name)
 	}
-	if err := g.emitIntExpr(n.Value); err != nil {
+	err := g.emitIntExpr(n.Value)
+	if err != nil {
 		return err
 	}
 	g.emit(vm.OpReturnVal, 0, n.SrcPos)
@@ -323,12 +325,17 @@ func (g *VMCodegen) VisitReturnStmt(n *ast.ReturnStmt) error {
 }
 
 func (g *VMCodegen) VisitExprStmt(n *ast.ExprStmt) error {
-	if err := n.Expr.Accept(g); err != nil {
+	err := n.Expr.Accept(g)
+	if err != nil {
 		return err
 	}
-	if g.lastType == typeInt {
-		g.emit(vm.OpPop, 0, n.SemiPos)
+	if g.lastType == typeVoid {
+		if call, ok := n.Expr.(*ast.CallExpr); ok && call.Parenthesized {
+			return newCompileError(n.SrcPos, "void function call cannot be used inside parentheses")
+		}
+		return nil
 	}
+	g.emit(vm.OpPop, 0, n.SemiPos)
 	return nil
 }
 
@@ -353,7 +360,8 @@ func (g *VMCodegen) VisitIdentExpr(n *ast.IdentExpr) error {
 }
 
 func (g *VMCodegen) VisitUnaryExpr(n *ast.UnaryExpr) error {
-	if err := g.emitIntExpr(n.Operand); err != nil {
+	err := g.emitIntExpr(n.Operand)
+	if err != nil {
 		return err
 	}
 	switch n.Op {
@@ -367,10 +375,12 @@ func (g *VMCodegen) VisitUnaryExpr(n *ast.UnaryExpr) error {
 }
 
 func (g *VMCodegen) VisitBinaryExpr(n *ast.BinaryExpr) error {
-	if err := g.emitIntExpr(n.Left); err != nil {
+	err := g.emitIntExpr(n.Left)
+	if err != nil {
 		return err
 	}
-	if err := g.emitIntExpr(n.Right); err != nil {
+	err = g.emitIntExpr(n.Right)
+	if err != nil {
 		return err
 	}
 	switch n.Op {
@@ -396,7 +406,6 @@ func (g *VMCodegen) VisitCallExpr(n *ast.CallExpr) error {
 		return newCompileError(n.SrcPos, "explicit call to 'main' is forbidden")
 	}
 
-	// 1. Встроенные функции.
 	if spec, ok := builtins[n.Callee]; ok {
 		argc := len(n.Args)
 		if argc < spec.minArity || (spec.maxArity >= 0 && argc > spec.maxArity) {
@@ -406,7 +415,8 @@ func (g *VMCodegen) VisitCallExpr(n *ast.CallExpr) error {
 			return newCompileError(n.SrcPos, "function %q expects %d argument(s), got %d", n.Callee, spec.minArity, argc)
 		}
 		for _, arg := range n.Args {
-			if err := g.emitIntExpr(arg); err != nil {
+			err := g.emitIntExpr(arg)
+			if err != nil {
 				return err
 			}
 		}
@@ -419,7 +429,10 @@ func (g *VMCodegen) VisitCallExpr(n *ast.CallExpr) error {
 		return nil
 	}
 
-	// 2. Пользовательские функции.
+	if _, _, ok := g.resolveVar(n.Callee); ok {
+		return newCompileError(n.SrcPos, "cannot call non-function variable %q", n.Callee)
+	}
+
 	sym, ok := g.funcs[n.Callee]
 	if !ok {
 		return newCompileError(n.SrcPos, "unknown function %q", n.Callee)
@@ -428,7 +441,8 @@ func (g *VMCodegen) VisitCallExpr(n *ast.CallExpr) error {
 		return newCompileError(n.SrcPos, "function %q expects %d argument(s), got %d", n.Callee, sym.arity, len(n.Args))
 	}
 	for _, arg := range n.Args {
-		if err := g.emitIntExpr(arg); err != nil {
+		err := g.emitIntExpr(arg)
+		if err != nil {
 			return err
 		}
 	}
@@ -438,7 +452,8 @@ func (g *VMCodegen) VisitCallExpr(n *ast.CallExpr) error {
 }
 
 func (g *VMCodegen) emitIntExpr(expr ast.Expr) error {
-	if err := expr.Accept(g); err != nil {
+	err := expr.Accept(g)
+	if err != nil {
 		return err
 	}
 	if g.lastType != typeInt {

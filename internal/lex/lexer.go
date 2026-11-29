@@ -52,7 +52,7 @@ func NewLexer(inputStr string, srcName string) *Lexer {
 func FromFile(fileName string) (*Lexer, error) {
 	data, err := os.ReadFile(fileName)
 	if err != nil {
-		return nil, NewParseError(SrcPos{}, fmt.Sprintf("unreadable input file %q: %v", fileName, err))
+		return nil, fmt.Errorf("unreadable input file %q: %w", fileName, err)
 	}
 	return NewLexer(string(data), fileName), nil
 }
@@ -61,132 +61,34 @@ func (l *Lexer) GetPos() SrcPos {
 	return NewSrcPos(l.srcName, l.lineNo, l.colNo)
 }
 
-func (l *Lexer) EOF() bool {
-	return l.idx >= len(l.input)
-}
-
-func (l *Lexer) PeekCh() rune {
-	if l.idx >= len(l.input) {
-		return 0
-	}
-	r, _ := utf8.DecodeRuneInString(l.input[l.idx:])
-	return r
-}
-
-func (l *Lexer) EatCh() rune {
-	if l.EOF() {
-		return 0
-	}
-	ch, width := utf8.DecodeRuneInString(l.input[l.idx:])
-	l.idx += width
-
-	if ch == '\n' {
-		l.lineNo++
-		l.colNo = 1
-	} else {
-		l.colNo++
-	}
-	return ch
-}
-
-func (l *Lexer) MatchChar(ch rune) bool {
-	if l.PeekCh() == ch {
-		l.EatCh()
-		return true
-	}
-	return false
-}
-
-func (l *Lexer) PeekChars(chars []rune) bool {
-	bytePos := l.idx
-	for _, expected := range chars {
-		if bytePos >= len(l.input) {
-			return false
-		}
-		r, width := utf8.DecodeRuneInString(l.input[bytePos:])
-		if r != expected {
-			return false
-		}
-		bytePos += width
-	}
-	return true
-}
-
-func (l *Lexer) MatchChars(chars []rune) bool {
-	if !l.PeekChars(chars) {
-		return false
-	}
-	for range chars {
-		l.EatCh()
-	}
-	return true
-}
-
-func (l *Lexer) EatComment() {
-	for !l.EOF() {
-		if l.EatCh() == '\n' {
-			break
-		}
-	}
-}
-
-func (l *Lexer) EatMultiComment() error {
-	for !l.EOF() {
-		if l.MatchChars([]rune{'*', '/'}) {
-			return nil
-		}
-		l.EatCh()
-	}
-	return NewParseError(l.GetPos(), "unexpected end of input inside multi-line comment")
-}
-
-func (l *Lexer) EatWS() error {
-	for !l.EOF() {
-		switch {
-		case l.MatchChars([]rune{'/', '/'}):
-			l.EatComment()
-		case l.MatchChars([]rune{'/', '*'}):
-			err := l.EatMultiComment()
-			if err != nil {
-				return err
-			}
-		case strings.ContainsRune(" \t\n\r", l.PeekCh()):
-			l.EatCh()
-		default:
-			return nil
-		}
-	}
-	return nil
-}
-
 func (l *Lexer) NextToken() (Token, error) {
-	err := l.EatWS()
+	err := l.eatWS()
 	if err != nil {
 		return Token{}, err
 	}
 	pos := l.GetPos()
-	if l.EOF() {
+	if l.eof() {
 		return Token{Type: TokenEOF, Lexeme: "", Pos: pos}, nil
 	}
 
 	saved := *l
 	startIdx := l.idx
-	ch := l.PeekCh()
+	ch := l.peekCh()
 
 	state := daRoot
-	for !l.EOF() {
-		next, ok := defaultTrie.Step(state, l.PeekCh())
+	for !l.eof() {
+		next, ok := defaultTrie.Step(state, l.peekCh())
 		if !ok {
 			break
 		}
-		l.EatCh()
+		l.eatCh()
 		state = next
 	}
 
 	if isIdentStart(ch) {
-		if (!l.EOF() && isIdentCh(l.PeekCh())) || defaultTrie.output[state] == TokenNone {
-			for !l.EOF() && isIdentCh(l.PeekCh()) {
-				l.EatCh()
+		if (!l.eof() && isIdentCh(l.peekCh())) || defaultTrie.output[state] == TokenNone {
+			for !l.eof() && isIdentCh(l.peekCh()) {
+				l.eatCh()
 			}
 			return Token{Type: TokenIdent, Lexeme: l.input[startIdx:l.idx], Pos: pos}, nil
 		}
@@ -198,11 +100,11 @@ func (l *Lexer) NextToken() (Token, error) {
 	}
 
 	if ch >= '0' && ch <= '9' {
-		lexeme := l.ReadNumeric()
+		lexeme := l.radNumeric()
 		return Token{Type: TokenInt, Lexeme: lexeme, Pos: pos}, nil
 	}
 	if ch == '"' {
-		strVal, err := l.ReadString()
+		strVal, err := l.readString()
 		return Token{Type: TokenString, Lexeme: strVal, Pos: pos}, err
 	}
 
@@ -224,51 +126,149 @@ func (l *Lexer) TokenizeAll() ([]Token, error) {
 	}
 }
 
-func (l *Lexer) ReadString() (string, error) {
+func (l *Lexer) eof() bool {
+	return l.idx >= len(l.input)
+}
+
+func (l *Lexer) peekCh() rune {
+	if l.idx >= len(l.input) {
+		return 0
+	}
+	r, _ := utf8.DecodeRuneInString(l.input[l.idx:])
+	return r
+}
+
+func (l *Lexer) eatCh() rune {
+	if l.eof() {
+		return 0
+	}
+	ch, width := utf8.DecodeRuneInString(l.input[l.idx:])
+	l.idx += width
+
+	if ch == '\n' {
+		l.lineNo++
+		l.colNo = 1
+	} else {
+		l.colNo++
+	}
+	return ch
+}
+
+func (l *Lexer) matchChar(ch rune) bool {
+	if l.peekCh() == ch {
+		l.eatCh()
+		return true
+	}
+	return false
+}
+
+func (l *Lexer) peekChars(chars []rune) bool {
+	bytePos := l.idx
+	for _, expected := range chars {
+		if bytePos >= len(l.input) {
+			return false
+		}
+		r, width := utf8.DecodeRuneInString(l.input[bytePos:])
+		if r != expected {
+			return false
+		}
+		bytePos += width
+	}
+	return true
+}
+
+func (l *Lexer) matchChars(chars []rune) bool {
+	if !l.peekChars(chars) {
+		return false
+	}
+	for range chars {
+		l.eatCh()
+	}
+	return true
+}
+
+func (l *Lexer) eatComment() {
+	for !l.eof() {
+		if l.eatCh() == '\n' {
+			break
+		}
+	}
+}
+
+func (l *Lexer) eatMultiComment() error {
+	for !l.eof() {
+		if l.matchChars([]rune{'*', '/'}) {
+			return nil
+		}
+		l.eatCh()
+	}
+	return NewParseError(l.GetPos(), "unexpected end of input inside multi-line comment")
+}
+
+func (l *Lexer) eatWS() error {
+	for !l.eof() {
+		switch {
+		case l.matchChars([]rune{'/', '/'}):
+			l.eatComment()
+		case l.matchChars([]rune{'/', '*'}):
+			err := l.eatMultiComment()
+			if err != nil {
+				return err
+			}
+		case strings.ContainsRune(" \t\n\r", l.peekCh()):
+			l.eatCh()
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+func (l *Lexer) readString() (string, error) {
 	startIdx := l.idx
 
 	pos := l.GetPos()
-	if !l.MatchChar('"') {
+	if !l.matchChar('"') {
 		return "", NewParseError(pos, `expected opening quote '"'`)
 	}
 
 	for {
 		pos = l.GetPos()
 
-		if l.EOF() {
+		if l.eof() {
 			return "", NewParseError(pos, "unexpected end of input inside string literal")
 		}
 
-		switch l.PeekCh() {
+		switch l.peekCh() {
 		case '\n':
 			return "", NewParseError(pos, "unexpected new line inside string literal")
 		case '\r':
 			return "", NewParseError(pos, "unexpected carriage return inside string literal")
 		case '"':
-			l.EatCh()
+			l.eatCh()
 			return l.input[startIdx:l.idx], nil
 		case '\\':
-			l.EatCh()
-			if l.EOF() {
+			l.eatCh()
+			if l.eof() {
 				return "", NewParseError(pos, "unexpected end of input after '\\'")
 			}
 
-			esc := l.EatCh()
+			esc := l.eatCh()
 			switch esc {
 			case '"', '\\', 'r', 'n', 't':
 			default:
 				return "", NewParseError(pos, fmt.Sprintf("unknown escape sequence '\\%c'", esc))
 			}
 		default:
-			l.EatCh()
+			l.eatCh()
 		}
 	}
 }
 
-func (l *Lexer) ReadNumeric() string {
+func (l *Lexer) radNumeric() string {
 	startIdx := l.idx
-	for !l.EOF() && l.PeekCh() >= '0' && l.PeekCh() <= '9' {
-		l.EatCh()
+	for !l.eof() && l.peekCh() >= '0' && l.peekCh() <= '9' {
+		l.eatCh()
 	}
 	return l.input[startIdx:l.idx]
 }

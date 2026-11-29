@@ -25,10 +25,12 @@ func MustCollect(root, sourceExt, expectedExt, inputExt string) []Case {
 	return cases
 }
 
+var errSourceFilePath = errors.New("cannot get source file path")
+
 func collect(root, sourceExt, expectedExt, inputExt string) ([]Case, error) {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
-		return nil, errors.New("cannot get source file path")
+		return nil, errSourceFilePath
 	}
 
 	dataDir := filepath.Join(filepath.Dir(filepath.Dir(file)), "data")

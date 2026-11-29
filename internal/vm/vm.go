@@ -67,7 +67,8 @@ func (v *VM) Run(prog *Program) error {
 			v.push(ins.Arg)
 
 		case OpPop:
-			if _, err := v.pop(ins.Pos); err != nil {
+			_, err := v.pop(ins.Pos)
+			if err != nil {
 				return err
 			}
 
@@ -159,6 +160,9 @@ func (v *VM) Run(prog *Program) error {
 				return newRuntimeError(ins.Pos, "local access outside function")
 			}
 			idx := v.frames[len(v.frames)-1].base + int(ins.Arg)
+			if ins.Arg < 0 || idx >= len(v.stack) {
+				return newRuntimeError(ins.Pos, "invalid local slot %d", ins.Arg)
+			}
 			v.push(v.stack[idx])
 
 		case OpStoreLocal:
@@ -170,6 +174,9 @@ func (v *VM) Run(prog *Program) error {
 				return err
 			}
 			idx := v.frames[len(v.frames)-1].base + int(ins.Arg)
+			if ins.Arg < 0 || idx >= len(v.stack) {
+				return newRuntimeError(ins.Pos, "invalid local slot %d", ins.Arg)
+			}
 			v.stack[idx] = val
 
 		case OpCall:
@@ -225,7 +232,8 @@ func (v *VM) Run(prog *Program) error {
 			if err != nil {
 				return err
 			}
-			if _, err = fmt.Fprintf(v.out, "%d\n", x); err != nil {
+			_, err = fmt.Fprintf(v.out, "%d\n", x)
+			if err != nil {
 				return newRuntimeError(ins.Pos, "output error: %v", err)
 			}
 
@@ -322,7 +330,7 @@ func (v *VM) popVariadicFold(argc int, pos lex.SrcPos, fn func(a, b int64) int64
 func (v *VM) readInt(pos lex.SrcPos) (int64, error) {
 	line, err := v.in.ReadString('\n')
 	if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
-		return 0, newRuntimeError(pos, "input error: unexpected end of input")
+		return 0, newRuntimeError(pos, "input error: %v", err)
 	}
 
 	trimmed := strings.Trim(line, " \t\r\n")
