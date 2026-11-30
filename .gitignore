@@ -24,3 +24,6 @@ go.work
 
 # Tests code coverage reports
 coverage/
+
+# local build results
+bin/

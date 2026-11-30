@@ -1,0 +1,8 @@
+func main() {
+    var x int = 5;
+    var y int;
+    y = 10;
+    fmt.Println(x);
+    fmt.Println(y);
+    fmt.Println(x + y);
+}

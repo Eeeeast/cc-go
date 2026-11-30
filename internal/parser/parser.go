@@ -4,44 +4,45 @@ import (
 	"fmt"
 	"strconv"
 
+	"compiler/internal/ast"
 	"compiler/internal/lex"
-	"compiler/internal/vm"
 )
-
-type builtinSpec struct {
-	op    vm.OpCode
-	arity int
-}
-
-var builtins = map[string]builtinSpec{
-	"fmt.Println": {op: vm.OpCallPrintln, arity: 1},
-	"fmt.ReadInt": {op: vm.OpCallReadInt, arity: 0},
-	"abs":         {op: vm.OpCallAbs, arity: 1},
-	"min":         {op: vm.OpCallMin, arity: 2},
-	"max":         {op: vm.OpCallMax, arity: 2},
-}
 
 type Parser struct {
 	lexer *lex.Lexer
 	curr  lex.Token
-	code  []vm.Instruction
+	peek  lex.Token
 }
 
 func New(lexer *lex.Lexer) (*Parser, error) {
 	p := &Parser{lexer: lexer}
-	err := p.advance()
+	tok, err := p.lexer.NextToken()
 	if err != nil {
 		return nil, err
+	}
+	p.curr = tok
+	if p.curr.Type != lex.TokenEOF {
+		next, err := p.lexer.NextToken()
+		if err != nil {
+			return nil, err
+		}
+		p.peek = next
+	} else {
+		p.peek = p.curr
 	}
 	return p, nil
 }
 
 func (p *Parser) advance() error {
-	tok, err := p.lexer.NextToken()
+	p.curr = p.peek
+	if p.curr.Type == lex.TokenEOF {
+		return nil
+	}
+	next, err := p.lexer.NextToken()
 	if err != nil {
 		return err
 	}
-	p.curr = tok
+	p.peek = next
 	return nil
 }
 
@@ -62,21 +63,160 @@ func (p *Parser) expect(tt lex.TokenType) (lex.Token, error) {
 	return tok, nil
 }
 
-func (p *Parser) emit(op vm.OpCode, arg int64, pos lex.SrcPos) {
-	p.code = append(p.code, vm.Instruction{
-		Op:  op,
-		Arg: arg,
-		Pos: pos,
-	})
+func (p *Parser) expectIntLiteral() (*ast.IntLiteral, error) {
+	tok, err := p.expect(lex.TokenInt)
+	if err != nil {
+		return nil, err
+	}
+	val, err := strconv.ParseInt(tok.Lexeme, 10, 64)
+	if err != nil {
+		return nil, p.syntaxError(tok.Pos, "integer literal out of int64 range: %s", tok.Lexeme)
+	}
+	return &ast.IntLiteral{Value: val, SrcPos: tok.Pos}, nil
 }
 
 func (p *Parser) syntaxError(pos lex.SrcPos, format string, args ...any) error {
 	return lex.NewParseError(pos, fmt.Sprintf(format, args...))
 }
 
-// program = "func" , "main" , "(" , ")" , "{" , { statement } , "}" , ? конец файла ? ;
-func (p *Parser) ParseProgram() ([]vm.Instruction, error) {
-	_, err := p.expect(lex.TokenKwFunc)
+// program = { top_level_decl } , ? конец файла ? ;
+func (p *Parser) ParseProgram() (*ast.Program, error) {
+	startPos := p.curr.Pos
+	var decls []ast.Decl
+
+	for p.curr.Type != lex.TokenEOF {
+		decl, err := p.parseTopLevelDecl()
+		if err != nil {
+			return nil, err
+		}
+		decls = append(decls, decl)
+	}
+
+	_, err := p.expect(lex.TokenEOF)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ast.Program{
+		Decls:  decls,
+		SrcPos: startPos,
+	}, nil
+}
+
+// top_level_decl = global_var_decl | func_decl ;
+func (p *Parser) parseTopLevelDecl() (ast.Decl, error) {
+	switch p.curr.Type {
+	case lex.TokenKwVar:
+		return p.parseGlobalVarDecl()
+	case lex.TokenKwFunc:
+		return p.parseFuncDecl()
+	default:
+		return nil, p.syntaxError(p.curr.Pos, "expected 'var' or 'func', got %s", formatToken(p.curr))
+	}
+}
+
+// global_var_decl = "var" , identifier , type , [ "=" , global_initializer ] , ";" ;
+func (p *Parser) parseGlobalVarDecl() (*ast.VarDecl, error) {
+	return p.parseVarDecl(p.parseGlobalInitializer)
+}
+
+// global_initializer = global_additive_expression ;
+func (p *Parser) parseGlobalInitializer() (ast.Expr, error) {
+	return p.parseGlobalAdditiveExpression()
+}
+
+// global_additive_expression = global_multiplicative_expression , { ( "+" | "-" ) , global_multiplicative_expression } ;
+func (p *Parser) parseGlobalAdditiveExpression() (ast.Expr, error) {
+	left, err := p.parseGlobalMultiplicativeExpression()
+	if err != nil {
+		return nil, err
+	}
+
+	for p.curr.Type == lex.TokenPlus || p.curr.Type == lex.TokenMinus {
+		opTok := p.curr
+		err := p.advance()
+		if err != nil {
+			return nil, err
+		}
+		right, err := p.parseGlobalMultiplicativeExpression()
+		if err != nil {
+			return nil, err
+		}
+		left = &ast.BinaryExpr{Op: opTok.Type, Left: left, Right: right, SrcPos: opTok.Pos}
+	}
+
+	return left, nil
+}
+
+// global_multiplicative_expression = global_unary_expression , { ( "*" | "/" | "%" ) , global_unary_expression } ;
+func (p *Parser) parseGlobalMultiplicativeExpression() (ast.Expr, error) {
+	left, err := p.parseGlobalUnaryExpression()
+	if err != nil {
+		return nil, err
+	}
+
+	for p.curr.Type == lex.TokenStar || p.curr.Type == lex.TokenSlash || p.curr.Type == lex.TokenPercent {
+		opTok := p.curr
+		err := p.advance()
+		if err != nil {
+			return nil, err
+		}
+		right, err := p.parseGlobalUnaryExpression()
+		if err != nil {
+			return nil, err
+		}
+		left = &ast.BinaryExpr{Op: opTok.Type, Left: left, Right: right, SrcPos: opTok.Pos}
+	}
+
+	return left, nil
+}
+
+// global_unary_expression = "-" , global_unary_expression | global_primary_expression ;
+func (p *Parser) parseGlobalUnaryExpression() (ast.Expr, error) {
+	if p.curr.Type == lex.TokenMinus {
+		opTok := p.curr
+		err := p.advance()
+		if err != nil {
+			return nil, err
+		}
+		operand, err := p.parseGlobalUnaryExpression()
+		if err != nil {
+			return nil, err
+		}
+		return &ast.UnaryExpr{Op: opTok.Type, Operand: operand, SrcPos: opTok.Pos}, nil
+	}
+	return p.parseGlobalPrimaryExpression()
+}
+
+// global_primary_expression = integer_literal | "(" , global_initializer , ")" ;
+func (p *Parser) parseGlobalPrimaryExpression() (ast.Expr, error) {
+	switch p.curr.Type {
+	case lex.TokenInt:
+		return p.expectIntLiteral()
+
+	case lex.TokenLParen:
+		err := p.advance()
+		if err != nil {
+			return nil, err
+		}
+		expr, err := p.parseGlobalInitializer()
+		if err != nil {
+			return nil, err
+		}
+		_, err = p.expect(lex.TokenRParen)
+		if err != nil {
+			return nil, err
+		}
+		return expr, nil
+
+	default:
+		return nil, p.syntaxError(p.curr.Pos, "unexpected token %s in global initializer", formatToken(p.curr))
+	}
+}
+
+// func_decl = "func" , identifier , "(" , [ param_list ] , ")" , [ type ] , block ;
+func (p *Parser) parseFuncDecl() (*ast.FuncDecl, error) {
+	funcTok, err := p.expect(lex.TokenKwFunc)
 	if err != nil {
 		return nil, err
 	}
@@ -85,252 +225,425 @@ func (p *Parser) ParseProgram() ([]vm.Instruction, error) {
 	if err != nil {
 		return nil, err
 	}
-	if nameTok.Lexeme != "main" {
-		return nil, p.syntaxError(nameTok.Pos, "expected entry point 'main', got %q", nameTok.Lexeme)
-	}
 
 	_, err = p.expect(lex.TokenLParen)
 	if err != nil {
 		return nil, err
 	}
+
+	var params []ast.Param
+	if p.curr.Type != lex.TokenRParen {
+		params, err = p.parseParamList()
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	_, err = p.expect(lex.TokenRParen)
 	if err != nil {
 		return nil, err
 	}
-	_, err = p.expect(lex.TokenLBrace)
+
+	retType := ""
+	if p.curr.Type != lex.TokenLBrace {
+		retType, err = p.parseType()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	body, err := p.parseBlock()
 	if err != nil {
 		return nil, err
 	}
 
-	for p.curr.Type != lex.TokenRBrace && p.curr.Type != lex.TokenEOF {
-		err = p.ParseStatement()
+	return &ast.FuncDecl{
+		Name:       nameTok.Lexeme,
+		Params:     params,
+		ReturnType: retType,
+		Body:       body,
+		SrcPos:     funcTok.Pos,
+	}, nil
+}
+
+// param_list = param , { "," , param } ;
+func (p *Parser) parseParamList() ([]ast.Param, error) {
+	first, err := p.parseParam()
+	if err != nil {
+		return nil, err
+	}
+	params := []ast.Param{first}
+
+	for p.curr.Type == lex.TokenComma {
+		err := p.advance()
 		if err != nil {
 			return nil, err
 		}
+		param, err := p.parseParam()
+		if err != nil {
+			return nil, err
+		}
+		params = append(params, param)
+	}
+	return params, nil
+}
+
+// param = identifier , type ;
+func (p *Parser) parseParam() (ast.Param, error) {
+	nameTok, err := p.expect(lex.TokenIdent)
+	if err != nil {
+		return ast.Param{}, err
+	}
+	typeName, err := p.parseType()
+	if err != nil {
+		return ast.Param{}, err
+	}
+	return ast.Param{
+		Name:   nameTok.Lexeme,
+		Type:   typeName,
+		SrcPos: nameTok.Pos,
+	}, nil
+}
+
+// type = "int" ;
+func (p *Parser) parseType() (string, error) {
+	tok, err := p.expect(lex.TokenIdent)
+	if err != nil {
+		return "", err
+	}
+	if tok.Lexeme != "int" {
+		return "", p.syntaxError(tok.Pos, "expected type 'int', got %q", tok.Lexeme)
+	}
+	return tok.Lexeme, nil
+}
+
+// block = "{" , { statement } , "}" ;
+func (p *Parser) parseBlock() (*ast.BlockStmt, error) {
+	lbraceTok, err := p.expect(lex.TokenLBrace)
+	if err != nil {
+		return nil, err
+	}
+
+	var stmts []ast.Stmt
+	for p.curr.Type != lex.TokenRBrace && p.curr.Type != lex.TokenEOF {
+		stmt, err := p.parseStatement()
+		if err != nil {
+			return nil, err
+		}
+		stmts = append(stmts, stmt)
 	}
 
 	_, err = p.expect(lex.TokenRBrace)
 	if err != nil {
 		return nil, err
 	}
-	_, err = p.expect(lex.TokenEOF)
+
+	return &ast.BlockStmt{
+		Stmts:  stmts,
+		SrcPos: lbraceTok.Pos,
+	}, nil
+}
+
+// statement = local_var_decl | return_statement | block | assignment_statement | expression_statement ;
+func (p *Parser) parseStatement() (ast.Stmt, error) {
+	switch p.curr.Type {
+	case lex.TokenKwVar:
+		return p.parseLocalVarDecl()
+	case lex.TokenKwReturn:
+		return p.parseReturnStatement()
+	case lex.TokenLBrace:
+		return p.parseBlock()
+	case lex.TokenIdent:
+		if p.peek.Type == lex.TokenAssign {
+			return p.parseAssignmentStatement()
+		}
+	}
+	return p.parseExpressionStatement()
+}
+
+// local_var_decl = "var" , identifier , type , [ "=" , expression ] , ";" ;
+func (p *Parser) parseLocalVarDecl() (*ast.VarDecl, error) {
+	return p.parseVarDecl(p.parseExpression)
+}
+
+// return_statement = "return" , [ expression ] , ";" ;
+func (p *Parser) parseReturnStatement() (*ast.ReturnStmt, error) {
+	retTok, err := p.expect(lex.TokenKwReturn)
 	if err != nil {
 		return nil, err
 	}
 
-	return p.code, nil
+	var val ast.Expr
+	if p.curr.Type != lex.TokenSemicolon {
+		val, err = p.parseExpression()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	_, err = p.expect(lex.TokenSemicolon)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ast.ReturnStmt{
+		Value:  val,
+		SrcPos: retTok.Pos,
+	}, nil
 }
 
-// statement = expression , ";" ;
-func (p *Parser) ParseStatement() error {
-	err := p.ParseExpression()
+// assignment_statement = identifier , "=" , expression , ";" ;
+func (p *Parser) parseAssignmentStatement() (*ast.AssignStmt, error) {
+	nameTok, err := p.expect(lex.TokenIdent)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	_, err = p.expect(lex.TokenAssign)
+	if err != nil {
+		return nil, err
+	}
+	val, err := p.parseExpression()
+	if err != nil {
+		return nil, err
+	}
+	_, err = p.expect(lex.TokenSemicolon)
+	if err != nil {
+		return nil, err
+	}
+	return &ast.AssignStmt{
+		Name:   nameTok.Lexeme,
+		Value:  val,
+		SrcPos: nameTok.Pos,
+	}, nil
+}
+
+// expression_statement = expression , ";" ;
+func (p *Parser) parseExpressionStatement() (*ast.ExprStmt, error) {
+	expr, err := p.parseExpression()
+	if err != nil {
+		return nil, err
 	}
 	semiTok, err := p.expect(lex.TokenSemicolon)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	p.emit(vm.OpPop, 0, semiTok.Pos)
-	return nil
+	return &ast.ExprStmt{
+		Expr:    expr,
+		SrcPos:  expr.Pos(),
+		SemiPos: semiTok.Pos,
+	}, nil
 }
 
 // expression = additive_expression ;
-func (p *Parser) ParseExpression() error {
-	return p.ParseAdditiveExpression()
+func (p *Parser) parseExpression() (ast.Expr, error) {
+	return p.parseAdditiveExpression()
 }
 
 // additive_expression = multiplicative_expression , { ( "+" | "-" ) , multiplicative_expression } ;
-func (p *Parser) ParseAdditiveExpression() error {
-	err := p.ParseMultiplicativeExpression()
+func (p *Parser) parseAdditiveExpression() (ast.Expr, error) {
+	left, err := p.parseMultiplicativeExpression()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	for p.curr.Type == lex.TokenPlus || p.curr.Type == lex.TokenMinus {
 		opTok := p.curr
 		err := p.advance()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		err = p.ParseMultiplicativeExpression()
+		right, err := p.parseMultiplicativeExpression()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if opTok.Type == lex.TokenPlus {
-			p.emit(vm.OpAdd, 0, opTok.Pos)
-		} else {
-			p.emit(vm.OpSub, 0, opTok.Pos)
-		}
+		left = &ast.BinaryExpr{Op: opTok.Type, Left: left, Right: right, SrcPos: opTok.Pos}
 	}
 
-	return nil
+	return left, nil
 }
 
 // multiplicative_expression = unary_expression , { ( "*" | "/" | "%" ) , unary_expression } ;
-func (p *Parser) ParseMultiplicativeExpression() error {
-	err := p.ParseUnaryExpression()
+func (p *Parser) parseMultiplicativeExpression() (ast.Expr, error) {
+	left, err := p.parseUnaryExpression()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	for p.curr.Type == lex.TokenStar || p.curr.Type == lex.TokenSlash || p.curr.Type == lex.TokenPercent {
 		opTok := p.curr
 		err := p.advance()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		err = p.ParseUnaryExpression()
+		right, err := p.parseUnaryExpression()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		switch opTok.Type {
-		case lex.TokenStar:
-			p.emit(vm.OpMul, 0, opTok.Pos)
-		case lex.TokenSlash:
-			p.emit(vm.OpDiv, 0, opTok.Pos)
-		case lex.TokenPercent:
-			p.emit(vm.OpMod, 0, opTok.Pos)
-		}
+		left = &ast.BinaryExpr{Op: opTok.Type, Left: left, Right: right, SrcPos: opTok.Pos}
 	}
 
-	return nil
+	return left, nil
 }
 
 // unary_expression = "-" , unary_expression | primary_expression ;
-func (p *Parser) ParseUnaryExpression() error {
+func (p *Parser) parseUnaryExpression() (ast.Expr, error) {
 	if p.curr.Type == lex.TokenMinus {
 		opTok := p.curr
 		err := p.advance()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		err = p.ParseUnaryExpression()
+		operand, err := p.parseUnaryExpression()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		p.emit(vm.OpNeg, 0, opTok.Pos)
-		return nil
+		return &ast.UnaryExpr{Op: opTok.Type, Operand: operand, SrcPos: opTok.Pos}, nil
 	}
-	return p.ParsePrimaryExpression()
+	return p.parsePrimaryExpression()
 }
 
-// primary_expression = integer_literal | call_expression | "(" , expression , ")" ;
-func (p *Parser) ParsePrimaryExpression() error {
+// primary_expression = integer_literal | identifier , [ call_suffix ] | "(" , expression , ")" ;
+func (p *Parser) parsePrimaryExpression() (ast.Expr, error) {
 	switch p.curr.Type {
 	case lex.TokenInt:
-		tok := p.curr
-		val, err := strconv.ParseInt(tok.Lexeme, 10, 64)
-		if err != nil {
-			return p.syntaxError(tok.Pos, "integer literal out of int64 range: %s", tok.Lexeme)
-		}
-		err = p.advance()
-		if err != nil {
-			return err
-		}
-		p.emit(vm.OpPush, val, tok.Pos)
-		return nil
+		return p.expectIntLiteral()
 
 	case lex.TokenIdent:
-		return p.ParseCallExpression()
+		identTok, err := p.expect(lex.TokenIdent)
+		if err != nil {
+			return nil, err
+		}
+		if p.curr.Type == lex.TokenDot || p.curr.Type == lex.TokenLParen {
+			return p.parseCallSuffix(identTok)
+		}
+		return &ast.IdentExpr{Name: identTok.Lexeme, SrcPos: identTok.Pos}, nil
 
 	case lex.TokenLParen:
 		err := p.advance()
 		if err != nil {
-			return err
+			return nil, err
 		}
-		err = p.ParseExpression()
+		expr, err := p.parseExpression()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		_, err = p.expect(lex.TokenRParen)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return nil
+		if call, ok := expr.(*ast.CallExpr); ok {
+			call.Parenthesized = true
+		}
+		return expr, nil
 
 	default:
-		return p.syntaxError(p.curr.Pos, "unexpected token %s in expression", formatToken(p.curr))
+		return nil, p.syntaxError(p.curr.Pos, "unexpected token %s in expression", formatToken(p.curr))
 	}
 }
 
-// call_expression = identifier , [ "." , identifier ] , "(" , [ argument_list ] , ")" ;
-func (p *Parser) ParseCallExpression() error {
-	first, err := p.expect(lex.TokenIdent)
-	if err != nil {
-		return err
-	}
-
+// call_suffix = [ "." , identifier ] , "(" , [ argument_list ] , ")" ;
+func (p *Parser) parseCallSuffix(first lex.Token) (*ast.CallExpr, error) {
 	funcName := first.Lexeme
 	if p.curr.Type == lex.TokenDot {
 		err := p.advance()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		second, err := p.expect(lex.TokenIdent)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		funcName += "." + second.Lexeme
 	}
 
-	_, err = p.expect(lex.TokenLParen)
+	_, err := p.expect(lex.TokenLParen)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	argCount := 0
+	var args []ast.Expr
 	if p.curr.Type != lex.TokenRParen {
-		argCount, err = p.ParseArgumentList()
+		var err error
+		args, err = p.parseArgumentList()
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	_, err = p.expect(lex.TokenRParen)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	spec, ok := builtins[funcName]
-	if !ok {
-		return p.syntaxError(first.Pos, "unknown function %q", funcName)
-	}
-	if argCount != spec.arity {
-		return p.syntaxError(
-			first.Pos,
-			"function %q expects %d argument(s), got %d",
-			funcName,
-			spec.arity,
-			argCount,
-		)
-	}
-
-	p.emit(spec.op, 0, first.Pos)
-	return nil
+	return &ast.CallExpr{
+		Callee: funcName,
+		Args:   args,
+		SrcPos: first.Pos,
+	}, nil
 }
 
 // argument_list = expression , { "," , expression } ;
-func (p *Parser) ParseArgumentList() (int, error) {
-	err := p.ParseExpression()
+func (p *Parser) parseArgumentList() ([]ast.Expr, error) {
+	first, err := p.parseExpression()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 
-	count := 1
+	args := []ast.Expr{first}
 	for p.curr.Type == lex.TokenComma {
 		err := p.advance()
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
-		err = p.ParseExpression()
+		arg, err := p.parseExpression()
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
-		count++
+		args = append(args, arg)
 	}
 
-	return count, nil
+	return args, nil
+}
+
+func (p *Parser) parseVarDecl(parseInit func() (ast.Expr, error)) (*ast.VarDecl, error) {
+	varTok, err := p.expect(lex.TokenKwVar)
+	if err != nil {
+		return nil, err
+	}
+
+	nameTok, err := p.expect(lex.TokenIdent)
+	if err != nil {
+		return nil, err
+	}
+
+	typeName, err := p.parseType()
+	if err != nil {
+		return nil, err
+	}
+
+	var initExpr ast.Expr
+	if p.curr.Type == lex.TokenAssign {
+		err := p.advance()
+		if err != nil {
+			return nil, err
+		}
+		initExpr, err = parseInit()
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	_, err = p.expect(lex.TokenSemicolon)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ast.VarDecl{
+		Name:   nameTok.Lexeme,
+		Type:   typeName,
+		Init:   initExpr,
+		SrcPos: varTok.Pos,
+	}, nil
 }
 
 func formatToken(tok lex.Token) string {
@@ -350,6 +663,12 @@ func tokenTypeName(tt lex.TokenType) string {
 		return "integer literal"
 	case lex.TokenKwFunc:
 		return "'func'"
+	case lex.TokenKwVar:
+		return "'var'"
+	case lex.TokenKwReturn:
+		return "'return'"
+	case lex.TokenAssign:
+		return "'='"
 	case lex.TokenLParen:
 		return "'('"
 	case lex.TokenRParen:

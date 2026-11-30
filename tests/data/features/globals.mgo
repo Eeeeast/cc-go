@@ -1,0 +1,12 @@
+var counter int;
+
+func bump() {
+    counter = counter + 1;
+}
+
+func main() {
+    fmt.Println(counter);
+    bump();
+    bump();
+    fmt.Println(counter);
+}
