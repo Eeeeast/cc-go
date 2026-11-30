@@ -295,13 +295,13 @@ func TestLexerAPI(t *testing.T) {
 		require.Equal(t, `"hello"`, got)
 	})
 
-	t.Run("read numeric", func(t *testing.T) {
+	t.Run("read digits", func(t *testing.T) {
 		lx := NewLexer("123abc", "")
-		got := lx.radNumeric()
+		got := lx.readDigits()
 		require.Equal(t, "123", got)
 
 		lx = NewLexer("abc", "")
-		got = lx.radNumeric()
+		got = lx.readDigits()
 		require.Empty(t, got)
 	})
 

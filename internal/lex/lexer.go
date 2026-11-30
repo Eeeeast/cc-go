@@ -100,7 +100,7 @@ func (l *Lexer) NextToken() (Token, error) {
 	}
 
 	if ch >= '0' && ch <= '9' {
-		lexeme := l.radNumeric()
+		lexeme := l.readDigits()
 		return Token{Type: TokenInt, Lexeme: lexeme, Pos: pos}, nil
 	}
 	if ch == '"' {
@@ -265,7 +265,7 @@ func (l *Lexer) readString() (string, error) {
 	}
 }
 
-func (l *Lexer) radNumeric() string {
+func (l *Lexer) readDigits() string {
 	startIdx := l.idx
 	for !l.eof() && l.peekCh() >= '0' && l.peekCh() <= '9' {
 		l.eatCh()
