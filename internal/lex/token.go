@@ -12,6 +12,7 @@ const (
 
 	TokenIdent
 	TokenInt
+	TokenFloat
 	TokenString
 
 	// Ключевые слова

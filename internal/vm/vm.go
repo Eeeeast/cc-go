@@ -24,10 +24,7 @@ func (e *RuntimeError) Error() string {
 }
 
 func newRuntimeError(pos lex.SrcPos, format string, args ...any) error {
-	return &RuntimeError{
-		Pos: pos,
-		Msg: fmt.Sprintf(format, args...),
-	}
+	return &RuntimeError{Pos: pos, Msg: fmt.Sprintf(format, args...)}
 }
 
 type callFrame struct {
@@ -38,8 +35,8 @@ type callFrame struct {
 type VM struct {
 	in      *bufio.Reader
 	out     io.Writer
-	globals []int64
-	stack   []int64
+	globals []Value
+	stack   []Value
 	frames  []callFrame
 	ip      int
 }
@@ -52,7 +49,7 @@ func New(in io.Reader, out io.Writer) *VM {
 }
 
 func (v *VM) Run(prog *Program) error {
-	v.globals = make([]int64, prog.NumGlobals)
+	v.globals = make([]Value, prog.NumGlobals)
 	v.stack = v.stack[:0]
 	v.frames = v.frames[:0]
 	v.ip = 0
@@ -63,79 +60,145 @@ func (v *VM) Run(prog *Program) error {
 		v.ip++
 
 		switch ins.Op {
-		case OpPush:
-			v.push(ins.Arg)
+		case OpPushInt:
+			v.push(IntVal(ins.Arg))
+
+		case OpPushFloat:
+			v.push(FloatVal(math.Float64frombits(uint64(ins.Arg))))
+
+		case OpPushBool:
+			v.push(BoolVal(ins.Arg != 0))
+
+		case OpDup:
+			if len(v.stack) == 0 {
+				return newRuntimeError(ins.Pos, "stack underflow")
+			}
+			v.push(v.stack[len(v.stack)-1])
 
 		case OpPop:
-			_, err := v.pop(ins.Pos)
-			if err != nil {
+			if _, err := v.pop(ins.Pos); err != nil {
 				return err
 			}
 
 		case OpAdd:
-			b, a, err := v.popTwo(ins.Pos)
-			if err != nil {
+			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+				return ops.Add(a, b, pos)
+			}); err != nil {
 				return err
 			}
-			res, err := checkedAdd(a, b, ins.Pos)
-			if err != nil {
-				return err
-			}
-			v.push(res)
 
 		case OpSub:
-			b, a, err := v.popTwo(ins.Pos)
-			if err != nil {
+			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+				return ops.Sub(a, b, pos)
+			}); err != nil {
 				return err
 			}
-			res, err := checkedSub(a, b, ins.Pos)
-			if err != nil {
-				return err
-			}
-			v.push(res)
 
 		case OpMul:
-			b, a, err := v.popTwo(ins.Pos)
-			if err != nil {
+			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+				return ops.Mul(a, b, pos)
+			}); err != nil {
 				return err
 			}
-			res, err := checkedMul(a, b, ins.Pos)
-			if err != nil {
-				return err
-			}
-			v.push(res)
 
 		case OpDiv:
-			b, a, err := v.popTwo(ins.Pos)
-			if err != nil {
+			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+				return ops.Div(a, b, pos)
+			}); err != nil {
 				return err
 			}
-			res, err := checkedDiv(a, b, ins.Pos)
-			if err != nil {
-				return err
-			}
-			v.push(res)
 
 		case OpMod:
-			b, a, err := v.popTwo(ins.Pos)
-			if err != nil {
+			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+				return ops.Mod(a, b, pos)
+			}); err != nil {
 				return err
 			}
-			res, err := checkedMod(a, b, ins.Pos)
-			if err != nil {
-				return err
-			}
-			v.push(res)
 
 		case OpNeg:
 			a, err := v.pop(ins.Pos)
 			if err != nil {
 				return err
 			}
-			if a == math.MinInt64 {
-				return newRuntimeError(ins.Pos, "integer overflow in unary negation")
+			res, err := a.Ops().Neg(a, ins.Pos)
+			if err != nil {
+				return err
 			}
-			v.push(-a)
+			v.push(res)
+
+		case OpNot:
+			a, err := v.pop(ins.Pos)
+			if err != nil {
+				return err
+			}
+			res, err := a.Ops().Not(a, ins.Pos)
+			if err != nil {
+				return err
+			}
+			v.push(res)
+
+		case OpEq:
+			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+				return ops.Eq(a, b, pos)
+			}); err != nil {
+				return err
+			}
+
+		case OpNeq:
+			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+				return ops.Neq(a, b, pos)
+			}); err != nil {
+				return err
+			}
+
+		case OpLt:
+			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+				return ops.Lt(a, b, pos)
+			}); err != nil {
+				return err
+			}
+
+		case OpLte:
+			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+				return ops.Lte(a, b, pos)
+			}); err != nil {
+				return err
+			}
+
+		case OpGt:
+			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+				return ops.Gt(a, b, pos)
+			}); err != nil {
+				return err
+			}
+
+		case OpGte:
+			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+				return ops.Gte(a, b, pos)
+			}); err != nil {
+				return err
+			}
+
+		case OpJump:
+			v.ip = int(ins.Arg)
+
+		case OpJumpIfFalse:
+			cond, err := v.pop(ins.Pos)
+			if err != nil {
+				return err
+			}
+			if !cond.Bool {
+				v.ip = int(ins.Arg)
+			}
+
+		case OpJumpIfTrue:
+			cond, err := v.pop(ins.Pos)
+			if err != nil {
+				return err
+			}
+			if cond.Bool {
+				v.ip = int(ins.Arg)
+			}
 
 		case OpLoadGlobal:
 			idx := int(ins.Arg)
@@ -193,12 +256,9 @@ func (v *VM) Run(prog *Program) error {
 			}
 			base := len(v.stack) - fn.Arity
 			for i := fn.Arity; i < fn.NumLocals; i++ {
-				v.stack = append(v.stack, 0)
+				v.stack = append(v.stack, Value{})
 			}
-			v.frames = append(v.frames, callFrame{
-				retIP: v.ip,
-				base:  base,
-			})
+			v.frames = append(v.frames, callFrame{retIP: v.ip, base: base})
 			v.ip = fn.Addr
 
 		case OpReturn:
@@ -232,8 +292,7 @@ func (v *VM) Run(prog *Program) error {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(v.out, "%d\n", x)
-			if err != nil {
+			if _, err := fmt.Fprintln(v.out, x.Ops().Format(x)); err != nil {
 				return newRuntimeError(ins.Pos, "output error: %v", err)
 			}
 
@@ -242,24 +301,29 @@ func (v *VM) Run(prog *Program) error {
 			if err != nil {
 				return err
 			}
-			v.push(x)
+			v.push(IntVal(x))
+
+		case OpCallReadFloat:
+			x, err := v.readFloat(ins.Pos)
+			if err != nil {
+				return err
+			}
+			v.push(FloatVal(x))
 
 		case OpCallAbs:
 			x, err := v.pop(ins.Pos)
 			if err != nil {
 				return err
 			}
-			if x == math.MinInt64 {
-				return newRuntimeError(ins.Pos, "integer overflow in abs")
+			res, err := x.Ops().Abs(x, ins.Pos)
+			if err != nil {
+				return err
 			}
-			if x < 0 {
-				x = -x
-			}
-			v.push(x)
+			v.push(res)
 
 		case OpCallMin:
-			res, err := v.popVariadicFold(int(ins.Arg), ins.Pos, func(a, b int64) int64 {
-				return min(a, b)
+			res, err := v.popVariadicFold(int(ins.Arg), ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+				return ops.Min(a, b, pos)
 			})
 			if err != nil {
 				return err
@@ -267,13 +331,32 @@ func (v *VM) Run(prog *Program) error {
 			v.push(res)
 
 		case OpCallMax:
-			res, err := v.popVariadicFold(int(ins.Arg), ins.Pos, func(a, b int64) int64 {
-				return max(a, b)
+			res, err := v.popVariadicFold(int(ins.Arg), ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+				return ops.Max(a, b, pos)
 			})
 			if err != nil {
 				return err
 			}
 			v.push(res)
+
+		case OpCallToFloat:
+			x, err := v.pop(ins.Pos)
+			if err != nil {
+				return err
+			}
+			v.push(FloatVal(float64(x.Int)))
+
+		case OpCallToInt:
+			x, err := v.pop(ins.Pos)
+			if err != nil {
+				return err
+			}
+			// -2^63 представимо точно, +2^63 уже переполняет int64
+			if math.IsNaN(x.Float) || math.IsInf(x.Float, 0) ||
+				x.Float < -9223372036854775808.0 || x.Float >= 9223372036854775808.0 {
+				return newRuntimeError(ins.Pos, "integer overflow in toInt")
+			}
+			v.push(IntVal(int64(x.Float)))
 
 		default:
 			return newRuntimeError(ins.Pos, "unknown opcode %d", ins.Op)
@@ -283,13 +366,26 @@ func (v *VM) Run(prog *Program) error {
 	return nil
 }
 
-func (v *VM) push(val int64) {
+func (v *VM) execBinary(pos lex.SrcPos, fn func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error)) error {
+	b, a, err := v.popTwo(pos)
+	if err != nil {
+		return err
+	}
+	res, err := fn(a.Ops(), a, b, pos)
+	if err != nil {
+		return err
+	}
+	v.push(res)
+	return nil
+}
+
+func (v *VM) push(val Value) {
 	v.stack = append(v.stack, val)
 }
 
-func (v *VM) pop(pos lex.SrcPos) (int64, error) {
+func (v *VM) pop(pos lex.SrcPos) (Value, error) {
 	if len(v.stack) == 0 {
-		return 0, newRuntimeError(pos, "stack underflow")
+		return Value{}, newRuntimeError(pos, "stack underflow")
 	}
 	n := len(v.stack) - 1
 	val := v.stack[n]
@@ -297,52 +393,75 @@ func (v *VM) pop(pos lex.SrcPos) (int64, error) {
 	return val, nil
 }
 
-func (v *VM) popTwo(pos lex.SrcPos) (b int64, a int64, err error) {
+func (v *VM) popTwo(pos lex.SrcPos) (b Value, a Value, err error) {
 	b, err = v.pop(pos)
 	if err != nil {
-		return 0, 0, err
+		return Value{}, Value{}, err
 	}
 	a, err = v.pop(pos)
 	if err != nil {
-		return 0, 0, err
+		return Value{}, Value{}, err
 	}
 	return b, a, nil
 }
 
-func (v *VM) popVariadicFold(argc int, pos lex.SrcPos, fn func(a, b int64) int64) (int64, error) {
+func (v *VM) popVariadicFold(argc int, pos lex.SrcPos, fn func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error)) (Value, error) {
 	if argc < 1 {
-		return 0, newRuntimeError(pos, "expected at least 1 argument")
+		return Value{}, newRuntimeError(pos, "expected at least 1 argument")
 	}
 	acc, err := v.pop(pos)
 	if err != nil {
-		return 0, err
+		return Value{}, err
 	}
 	for i := 1; i < argc; i++ {
 		val, err := v.pop(pos)
 		if err != nil {
-			return 0, err
+			return Value{}, err
 		}
-		acc = fn(acc, val)
+		acc, err = fn(acc.Ops(), acc, val, pos)
+		if err != nil {
+			return Value{}, err
+		}
 	}
 	return acc, nil
 }
 
-func (v *VM) readInt(pos lex.SrcPos) (int64, error) {
+func (v *VM) readLine(pos lex.SrcPos) (string, error) {
 	line, err := v.in.ReadString('\n')
 	if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
-		return 0, newRuntimeError(pos, "input error: %v", err)
+		return "", newRuntimeError(pos, "input error: %v", err)
 	}
+	return strings.Trim(line, " \t\r\n"), nil
+}
 
-	trimmed := strings.Trim(line, " \t\r\n")
+func (v *VM) readInt(pos lex.SrcPos) (int64, error) {
+	trimmed, err := v.readLine(pos)
+	if err != nil {
+		return 0, err
+	}
 	if trimmed == "" {
 		return 0, newRuntimeError(pos, "input error: expected integer, got empty line")
 	}
-
 	n, err := strconv.ParseInt(trimmed, 10, 64)
 	if err != nil {
 		return 0, newRuntimeError(pos, "input error: invalid 64-bit integer %q", trimmed)
 	}
 	return n, nil
+}
+
+func (v *VM) readFloat(pos lex.SrcPos) (float64, error) {
+	trimmed, err := v.readLine(pos)
+	if err != nil {
+		return 0, err
+	}
+	if trimmed == "" {
+		return 0, newRuntimeError(pos, "input error: expected float, got empty line")
+	}
+	f, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, newRuntimeError(pos, "input error: invalid finite float64 %q", trimmed)
+	}
+	return f, nil
 }
 
 func checkedAdd(a, b int64, pos lex.SrcPos) (int64, error) {

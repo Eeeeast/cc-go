@@ -2,7 +2,9 @@ package lex
 
 import (
 	"fmt"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -100,8 +102,7 @@ func (l *Lexer) NextToken() (Token, error) {
 	}
 
 	if ch >= '0' && ch <= '9' {
-		lexeme := l.readDigits()
-		return Token{Type: TokenInt, Lexeme: lexeme, Pos: pos}, nil
+		return l.readNumber(pos)
 	}
 	if ch == '"' {
 		strVal, err := l.readString()
@@ -135,6 +136,19 @@ func (l *Lexer) peekCh() rune {
 		return 0
 	}
 	r, _ := utf8.DecodeRuneInString(l.input[l.idx:])
+	return r
+}
+
+func (l *Lexer) peekNextCh() rune {
+	if l.eof() {
+		return 0
+	}
+	_, width := utf8.DecodeRuneInString(l.input[l.idx:])
+	nextIdx := l.idx + width
+	if nextIdx >= len(l.input) {
+		return 0
+	}
+	r, _ := utf8.DecodeRuneInString(l.input[nextIdx:])
 	return r
 }
 
@@ -271,4 +285,26 @@ func (l *Lexer) readDigits() string {
 		l.eatCh()
 	}
 	return l.input[startIdx:l.idx]
+}
+
+func (l *Lexer) readNumber(pos SrcPos) (Token, error) {
+	startIdx := l.idx
+	l.readDigits()
+
+	if l.peekCh() == '.' && l.peekNextCh() >= '0' && l.peekNextCh() <= '9' {
+		l.eatCh()
+		l.readDigits()
+		lexeme := l.input[startIdx:l.idx]
+		val, err := strconv.ParseFloat(lexeme, 64)
+		if err != nil || math.IsInf(val, 0) || math.IsNaN(val) {
+			return Token{}, NewParseError(pos, fmt.Sprintf("float literal out of float64 range: %s", lexeme))
+		}
+		return Token{Type: TokenFloat, Lexeme: lexeme, Pos: pos}, nil
+	}
+
+	lexeme := l.input[startIdx:l.idx]
+	if _, err := strconv.ParseInt(lexeme, 10, 64); err != nil {
+		return Token{}, NewParseError(pos, fmt.Sprintf("integer literal out of int64 range: %s", lexeme))
+	}
+	return Token{Type: TokenInt, Lexeme: lexeme, Pos: pos}, nil
 }

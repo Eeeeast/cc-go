@@ -1,13 +1,13 @@
 func main() {
-	var n int = fmt.ReadInt()
+	var n int = fmt.ReadInt();
 
-	for i := 1; i <= n; i++ {
+	for var i int = 1; i <= n; i=i+1 {
 		if i%5 == 0 && i%3 == 0 {
-			fmt.Println("FizzBuzz");
+			fmt.Println(-35);
 		} else if i%3 == 0 {
-			fmt.Println("Fizz");
+			fmt.Println(-3);
 		} else if i%5 == 0 {
-			fmt.Println("Buzz");
+			fmt.Println(-5);
 		} else {
 			fmt.Println(i);
 		}

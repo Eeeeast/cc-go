@@ -6,10 +6,11 @@ import (
 	"compiler/internal/codegen"
 	"compiler/internal/lex"
 	"compiler/internal/parser"
+	"compiler/internal/sema"
 	"compiler/internal/vm"
 )
 
-func Interpret(stdin io.Reader, stdout io.Writer, path string) error {
+func Interpret(in io.Reader, out io.Writer, path string) error {
 	lx, err := lex.FromFile(path)
 	if err != nil {
 		return err
@@ -18,13 +19,17 @@ func Interpret(stdin io.Reader, stdout io.Writer, path string) error {
 	if err != nil {
 		return err
 	}
-	prog, err := p.ParseProgram()
+	astProg, err := p.ParseProgram()
 	if err != nil {
 		return err
 	}
-	code, err := codegen.Generate(prog)
+	semRes, err := sema.Analyze(astProg)
 	if err != nil {
 		return err
 	}
-	return vm.New(stdin, stdout).Run(code)
+	vmProg, err := codegen.Generate(astProg, semRes)
+	if err != nil {
+		return err
+	}
+	return vm.New(in, out).Run(vmProg)
 }

@@ -5,7 +5,10 @@ import "compiler/internal/lex"
 type OpCode uint8
 
 const (
-	OpPush OpCode = iota
+	OpPushInt OpCode = iota
+	OpPushFloat
+	OpPushBool
+	OpDup
 	OpPop
 	OpAdd
 	OpSub
@@ -13,6 +16,16 @@ const (
 	OpDiv
 	OpMod
 	OpNeg
+	OpNot
+	OpEq
+	OpNeq
+	OpLt
+	OpLte
+	OpGt
+	OpGte
+	OpJump
+	OpJumpIfFalse
+	OpJumpIfTrue
 	OpLoadGlobal
 	OpStoreGlobal
 	OpLoadLocal
@@ -23,9 +36,12 @@ const (
 	OpHalt
 	OpCallPrintln
 	OpCallReadInt
+	OpCallReadFloat
 	OpCallAbs
 	OpCallMin
 	OpCallMax
+	OpCallToFloat
+	OpCallToInt
 )
 
 type Instruction struct {
