@@ -42,6 +42,7 @@ type Lexer struct {
 }
 
 func NewLexer(inputStr string, srcName string) *Lexer {
+	inputStr = strings.TrimPrefix(inputStr, "\ufeff")
 	return &Lexer{
 		input:   inputStr,
 		idx:     0,

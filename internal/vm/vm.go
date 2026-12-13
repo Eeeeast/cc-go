@@ -431,6 +431,7 @@ func (v *VM) readLine(pos lex.SrcPos) (string, error) {
 	if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
 		return "", newRuntimeError(pos, "input error: %v", err)
 	}
+	line = strings.TrimPrefix(line, "\ufeff")
 	return strings.Trim(line, " \t\r\n"), nil
 }
 

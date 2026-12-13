@@ -1,0 +1,10 @@
+func main() {
+    var n int = fmt.ReadInt();
+    var result int = 1;
+    var i int = 1;
+    for i <= n {
+        result = result * i;
+        i = i + 1;
+    }
+    fmt.Println(result);
+}

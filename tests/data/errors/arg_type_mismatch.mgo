@@ -1,0 +1,6 @@
+func f(x float) {
+}
+
+func main() {
+    f(1);
+}

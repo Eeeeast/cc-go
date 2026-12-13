@@ -1,0 +1,4 @@
+func main() {
+    var x int = 9223372036854775807;
+    fmt.Println(x + 1);
+}

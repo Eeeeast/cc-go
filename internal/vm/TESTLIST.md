@@ -2,22 +2,52 @@
 
 ## Стек
 
-- [x] `OpPush` кладёт значение
+- [x] `OpPushInt` кладёт `int`
+- [x] `OpPushFloat` кладёт `float`
+- [x] `OpPushBool` кладёт `bool`
+- [x] `OpDup` дублирует вершину стека
 - [x] `OpPop` снимает значение
 - [x] `OpPop` на пустом стеке даёт `stack underflow`
 
 ## Арифметика
 
-- [x] `OpAdd`
-- [x] `OpSub`
-- [x] `OpMul`
-- [x] `OpDiv` с округлением к нулю
-- [x] `OpMod` со знаком делимого
-- [x] `OpNeg`
-- [x] Деление на ноль
-- [x] Остаток от деления на ноль
-- [x] Переполнение при `+`, `-`, `*`
+- [x] `OpAdd`, `OpSub`, `OpMul`, `OpDiv`, `OpMod` для `int`
+- [x] `OpDiv` с округлением к нулю (`-7 / 2 == -3`)
+- [x] `OpMod` со знаком делимого (`-7 % 2 == -1`)
+- [x] `OpAdd` для `float`
+- [x] `OpNeg` для `int`
 - [x] Переполнение при `OpNeg` (`-MinInt64`)
+
+## Ошибки арифметики
+
+- [x] Деление на ноль (`int` и `float`)
+- [x] Остаток от деления на ноль
+- [x] Переполнение при `OpAdd`, `OpSub`, `OpMul`
+- [x] `OpMod` для `float` — `unsupported operator`
+
+## Логические операции
+
+- [x] `OpNot` для `bool`
+- [x] `OpNot` для `int` — `unsupported operator`
+
+## Сравнения
+
+- [x] `OpEq`, `OpNeq` для `int`
+- [x] `OpLt`, `OpLte`, `OpGt`, `OpGte` для `int`
+- [x] `OpLt` для `float`
+
+## Переходы
+
+- [x] `OpJump` — безусловный переход
+- [x] `OpJumpIfFalse` — переход при `false`
+- [x] `OpJumpIfFalse` не срабатывает при `true`
+- [x] `OpJumpIfTrue` — переход при `true`
+
+## Преобразования
+
+- [x] `OpCallToFloat` — `int` → `float`
+- [x] `OpCallToInt` — `float` → `int` (округление к нулю)
+- [x] `OpCallToInt` при переполнении — `integer overflow in toInt`
 
 ## Глобальные переменные
 
@@ -47,20 +77,21 @@
 ## Ввод и вывод
 
 - [x] `OpCallPrintln` печатает и не оставляет значения на стеке
-- [x] `OpCallReadInt` читает целое число
-- [x] `ReadInt` с пробелами вокруг
-- [x] `ReadInt` на пустой строке — ошибка
-- [x] `ReadInt` на нечисловой строке — ошибка
-- [x] `ReadInt` при EOF — ошибка
+- [x] `OpCallReadInt` — корректный ввод, пробелы вокруг
+- [x] `OpCallReadInt` на пустой строке — ошибка
+- [x] `OpCallReadInt` на нечисловой строке — ошибка
+- [x] `OpCallReadInt` при EOF — ошибка
+- [x] `OpCallReadFloat` — корректный ввод, в том числе экспонента
+- [x] `OpCallReadFloat` на `Inf`, `NaN`, пустой строке — ошибка
 
 ## Встроенные функции
 
-- [x] `OpCallAbs`
+- [x] `OpCallAbs` для положительных и отрицательных
 - [x] `OpCallAbs` при `MinInt64` — переполнение
 - [x] `OpCallMin` для двух аргументов
+- [x] `OpCallMax` для двух аргументов
 - [x] `OpCallMin` вариативный (5 аргументов)
 - [x] `OpCallMin` с нулём аргументов — ошибка
-- [x] `OpCallMax` для двух аргументов
 
 ## Прочее
 
