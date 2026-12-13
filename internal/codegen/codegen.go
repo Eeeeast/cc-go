@@ -1,6 +1,7 @@
 package codegen
 
 import (
+	"errors"
 	"fmt"
 	"math"
 
@@ -10,22 +11,27 @@ import (
 	"compiler/internal/vm"
 )
 
+var (
+	errUnexpectedUnaryOp  = errors.New("unexpected unary op")
+	errUnexpectedBinaryOp = errors.New("unexpected binary op")
+)
+
 type loopContext struct {
 	breakJumps    []int
 	continueJumps []int
 }
 
-type VMCodegen struct {
+type vmCodegen struct {
 	code    []vm.Instruction
 	fnInfos []vm.FuncInfo
 	sem     *sema.Result
 	loops   []loopContext
 }
 
-var _ ast.Visitor = (*VMCodegen)(nil)
+var _ ast.Visitor = (*vmCodegen)(nil)
 
 func Generate(prog *ast.Program, sem *sema.Result) (*vm.Program, error) {
-	g := &VMCodegen{
+	g := &vmCodegen{
 		sem:     sem,
 		fnInfos: make([]vm.FuncInfo, sem.FuncCount),
 	}
@@ -39,17 +45,17 @@ func Generate(prog *ast.Program, sem *sema.Result) (*vm.Program, error) {
 	}, nil
 }
 
-func (g *VMCodegen) emit(op vm.OpCode, arg int64, pos lex.SrcPos) int {
+func (g *vmCodegen) emit(op vm.OpCode, arg int64, pos lex.SrcPos) int {
 	idx := len(g.code)
 	g.code = append(g.code, vm.Instruction{Op: op, Arg: arg, Pos: pos})
 	return idx
 }
 
-func (g *VMCodegen) patchJump(idx int, target int) {
+func (g *vmCodegen) patchJump(idx int, target int) {
 	g.code[idx].Arg = int64(target)
 }
 
-func (g *VMCodegen) emitDefaultValue(vt ast.ValType, pos lex.SrcPos) {
+func (g *vmCodegen) emitDefaultValue(vt ast.ValType, pos lex.SrcPos) {
 	switch vt {
 	case ast.TypeInt:
 		g.emit(vm.OpPushInt, 0, pos)
@@ -60,7 +66,7 @@ func (g *VMCodegen) emitDefaultValue(vt ast.ValType, pos lex.SrcPos) {
 	}
 }
 
-func (g *VMCodegen) VisitProgram(n *ast.Program) error {
+func (g *vmCodegen) VisitProgram(n *ast.Program) error {
 	var globalVars []*ast.VarDecl
 	var funcDecls []*ast.FuncDecl
 
@@ -94,7 +100,7 @@ func (g *VMCodegen) VisitProgram(n *ast.Program) error {
 	return nil
 }
 
-func (g *VMCodegen) VisitVarDecl(n *ast.VarDecl) error {
+func (g *vmCodegen) VisitVarDecl(n *ast.VarDecl) error {
 	if n.Init != nil {
 		if err := n.Init.Accept(g); err != nil {
 			return err
@@ -110,7 +116,7 @@ func (g *VMCodegen) VisitVarDecl(n *ast.VarDecl) error {
 	return nil
 }
 
-func (g *VMCodegen) VisitFuncDecl(n *ast.FuncDecl) error {
+func (g *vmCodegen) VisitFuncDecl(n *ast.FuncDecl) error {
 	g.fnInfos[n.FuncIndex].Addr = len(g.code)
 	if err := n.Body.Accept(g); err != nil {
 		return err
@@ -121,7 +127,7 @@ func (g *VMCodegen) VisitFuncDecl(n *ast.FuncDecl) error {
 	return nil
 }
 
-func (g *VMCodegen) VisitBlockStmt(n *ast.BlockStmt) error {
+func (g *vmCodegen) VisitBlockStmt(n *ast.BlockStmt) error {
 	for _, stmt := range n.Stmts {
 		if err := stmt.Accept(g); err != nil {
 			return err
@@ -130,7 +136,7 @@ func (g *VMCodegen) VisitBlockStmt(n *ast.BlockStmt) error {
 	return nil
 }
 
-func (g *VMCodegen) VisitIfStmt(n *ast.IfStmt) error {
+func (g *vmCodegen) VisitIfStmt(n *ast.IfStmt) error {
 	if err := n.Cond.Accept(g); err != nil {
 		return err
 	}
@@ -151,7 +157,7 @@ func (g *VMCodegen) VisitIfStmt(n *ast.IfStmt) error {
 	return nil
 }
 
-func (g *VMCodegen) VisitForStmt(n *ast.ForStmt) error {
+func (g *vmCodegen) VisitForStmt(n *ast.ForStmt) error {
 	if n.Init != nil {
 		if err := n.Init.Accept(g); err != nil {
 			return err
@@ -195,21 +201,21 @@ func (g *VMCodegen) VisitForStmt(n *ast.ForStmt) error {
 	return nil
 }
 
-func (g *VMCodegen) VisitBreakStmt(n *ast.BreakStmt) error {
+func (g *vmCodegen) VisitBreakStmt(n *ast.BreakStmt) error {
 	j := g.emit(vm.OpJump, 0, n.SrcPos)
 	top := &g.loops[len(g.loops)-1]
 	top.breakJumps = append(top.breakJumps, j)
 	return nil
 }
 
-func (g *VMCodegen) VisitContinueStmt(n *ast.ContinueStmt) error {
+func (g *vmCodegen) VisitContinueStmt(n *ast.ContinueStmt) error {
 	j := g.emit(vm.OpJump, 0, n.SrcPos)
 	top := &g.loops[len(g.loops)-1]
 	top.continueJumps = append(top.continueJumps, j)
 	return nil
 }
 
-func (g *VMCodegen) VisitAssignStmt(n *ast.AssignStmt) error {
+func (g *vmCodegen) VisitAssignStmt(n *ast.AssignStmt) error {
 	if err := n.Value.Accept(g); err != nil {
 		return err
 	}
@@ -221,7 +227,7 @@ func (g *VMCodegen) VisitAssignStmt(n *ast.AssignStmt) error {
 	return nil
 }
 
-func (g *VMCodegen) VisitReturnStmt(n *ast.ReturnStmt) error {
+func (g *vmCodegen) VisitReturnStmt(n *ast.ReturnStmt) error {
 	if n.Value == nil {
 		g.emit(vm.OpReturn, 0, n.SrcPos)
 		return nil
@@ -233,7 +239,7 @@ func (g *VMCodegen) VisitReturnStmt(n *ast.ReturnStmt) error {
 	return nil
 }
 
-func (g *VMCodegen) VisitExprStmt(n *ast.ExprStmt) error {
+func (g *vmCodegen) VisitExprStmt(n *ast.ExprStmt) error {
 	if err := n.Expr.Accept(g); err != nil {
 		return err
 	}
@@ -243,17 +249,17 @@ func (g *VMCodegen) VisitExprStmt(n *ast.ExprStmt) error {
 	return nil
 }
 
-func (g *VMCodegen) VisitIntLiteral(n *ast.IntLiteral) error {
+func (g *vmCodegen) VisitIntLiteral(n *ast.IntLiteral) error {
 	g.emit(vm.OpPushInt, n.Value, n.SrcPos)
 	return nil
 }
 
-func (g *VMCodegen) VisitFloatLiteral(n *ast.FloatLiteral) error {
+func (g *vmCodegen) VisitFloatLiteral(n *ast.FloatLiteral) error {
 	g.emit(vm.OpPushFloat, int64(math.Float64bits(n.Value)), n.SrcPos)
 	return nil
 }
 
-func (g *VMCodegen) VisitBoolLiteral(n *ast.BoolLiteral) error {
+func (g *vmCodegen) VisitBoolLiteral(n *ast.BoolLiteral) error {
 	var arg int64
 	if n.Value {
 		arg = 1
@@ -262,7 +268,7 @@ func (g *VMCodegen) VisitBoolLiteral(n *ast.BoolLiteral) error {
 	return nil
 }
 
-func (g *VMCodegen) VisitIdentExpr(n *ast.IdentExpr) error {
+func (g *vmCodegen) VisitIdentExpr(n *ast.IdentExpr) error {
 	if n.IsGlobal {
 		g.emit(vm.OpLoadGlobal, int64(n.Slot), n.SrcPos)
 	} else {
@@ -271,7 +277,7 @@ func (g *VMCodegen) VisitIdentExpr(n *ast.IdentExpr) error {
 	return nil
 }
 
-func (g *VMCodegen) VisitUnaryExpr(n *ast.UnaryExpr) error {
+func (g *vmCodegen) VisitUnaryExpr(n *ast.UnaryExpr) error {
 	if err := n.Operand.Accept(g); err != nil {
 		return err
 	}
@@ -281,12 +287,12 @@ func (g *VMCodegen) VisitUnaryExpr(n *ast.UnaryExpr) error {
 	case lex.TokenNot:
 		g.emit(vm.OpNot, 0, n.SrcPos)
 	default:
-		return fmt.Errorf("unexpected unary op %d", n.Op)
+		return fmt.Errorf("%w: %d", errUnexpectedUnaryOp, n.Op)
 	}
 	return nil
 }
 
-func (g *VMCodegen) VisitBinaryExpr(n *ast.BinaryExpr) error {
+func (g *vmCodegen) VisitBinaryExpr(n *ast.BinaryExpr) error {
 	if n.Op == lex.TokenAnd || n.Op == lex.TokenOr {
 		if err := n.Left.Accept(g); err != nil {
 			return err
@@ -336,12 +342,12 @@ func (g *VMCodegen) VisitBinaryExpr(n *ast.BinaryExpr) error {
 	case lex.TokenGtEq:
 		g.emit(vm.OpGte, 0, n.SrcPos)
 	default:
-		return fmt.Errorf("unexpected binary op %d", n.Op)
+		return fmt.Errorf("%w: %d", errUnexpectedBinaryOp, n.Op)
 	}
 	return nil
 }
 
-func (g *VMCodegen) VisitCallExpr(n *ast.CallExpr) error {
+func (g *vmCodegen) VisitCallExpr(n *ast.CallExpr) error {
 	for _, arg := range n.Args {
 		if err := arg.Accept(g); err != nil {
 			return err

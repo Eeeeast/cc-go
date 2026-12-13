@@ -48,322 +48,321 @@ func New(in io.Reader, out io.Writer) *VM {
 	}
 }
 
+const (
+	minInt64Float      = -9223372036854775808.0
+	maxInt64BoundFloat = 9223372036854775808.0
+)
+
+type opHandler func(v *VM, prog *Program, ins Instruction) (halt bool, err error)
+
+var opTable = [...]opHandler{
+	OpPushInt:       (*VM).opPushInt,
+	OpPushFloat:     (*VM).opPushFloat,
+	OpPushBool:      (*VM).opPushBool,
+	OpDup:           (*VM).opDup,
+	OpPop:           (*VM).opPop,
+	OpAdd:           makeBinOp(func(o *TypeOps, a, b Value, p lex.SrcPos) (Value, error) { return o.Add(a, b, p) }),
+	OpSub:           makeBinOp(func(o *TypeOps, a, b Value, p lex.SrcPos) (Value, error) { return o.Sub(a, b, p) }),
+	OpMul:           makeBinOp(func(o *TypeOps, a, b Value, p lex.SrcPos) (Value, error) { return o.Mul(a, b, p) }),
+	OpDiv:           makeBinOp(func(o *TypeOps, a, b Value, p lex.SrcPos) (Value, error) { return o.Div(a, b, p) }),
+	OpMod:           makeBinOp(func(o *TypeOps, a, b Value, p lex.SrcPos) (Value, error) { return o.Mod(a, b, p) }),
+	OpNeg:           makeUnaryOp(func(o *TypeOps, a Value, p lex.SrcPos) (Value, error) { return o.Neg(a, p) }),
+	OpNot:           makeUnaryOp(func(o *TypeOps, a Value, p lex.SrcPos) (Value, error) { return o.Not(a, p) }),
+	OpEq:            makeBinOp(func(o *TypeOps, a, b Value, p lex.SrcPos) (Value, error) { return o.Eq(a, b, p) }),
+	OpNeq:           makeBinOp(func(o *TypeOps, a, b Value, p lex.SrcPos) (Value, error) { return o.Neq(a, b, p) }),
+	OpLt:            makeBinOp(func(o *TypeOps, a, b Value, p lex.SrcPos) (Value, error) { return o.Lt(a, b, p) }),
+	OpLte:           makeBinOp(func(o *TypeOps, a, b Value, p lex.SrcPos) (Value, error) { return o.Lte(a, b, p) }),
+	OpGt:            makeBinOp(func(o *TypeOps, a, b Value, p lex.SrcPos) (Value, error) { return o.Gt(a, b, p) }),
+	OpGte:           makeBinOp(func(o *TypeOps, a, b Value, p lex.SrcPos) (Value, error) { return o.Gte(a, b, p) }),
+	OpJump:          (*VM).opJump,
+	OpJumpIfFalse:   (*VM).opJumpIfFalse,
+	OpJumpIfTrue:    (*VM).opJumpIfTrue,
+	OpLoadGlobal:    (*VM).opLoadGlobal,
+	OpStoreGlobal:   (*VM).opStoreGlobal,
+	OpLoadLocal:     (*VM).opLoadLocal,
+	OpStoreLocal:    (*VM).opStoreLocal,
+	OpCall:          (*VM).opCall,
+	OpReturn:        (*VM).opReturn,
+	OpReturnVal:     (*VM).opReturnVal,
+	OpHalt:          func(*VM, *Program, Instruction) (bool, error) { return true, nil },
+	OpCallPrintln:   (*VM).opCallPrintln,
+	OpCallReadInt:   (*VM).opCallReadInt,
+	OpCallReadFloat: (*VM).opCallReadFloat,
+	OpCallAbs:       makeUnaryOp(func(o *TypeOps, a Value, p lex.SrcPos) (Value, error) { return o.Abs(a, p) }),
+	OpCallMin:       (*VM).opCallMin,
+	OpCallMax:       (*VM).opCallMax,
+	OpCallToFloat:   (*VM).opCallToFloat,
+	OpCallToInt:     (*VM).opCallToInt,
+}
+
+func makeBinOp(fn func(*TypeOps, Value, Value, lex.SrcPos) (Value, error)) opHandler {
+	return func(v *VM, _ *Program, ins Instruction) (bool, error) {
+		return false, v.execBinary(ins.Pos, fn)
+	}
+}
+
+func makeUnaryOp(fn func(*TypeOps, Value, lex.SrcPos) (Value, error)) opHandler {
+	return func(v *VM, _ *Program, ins Instruction) (bool, error) {
+		a, err := v.pop(ins.Pos)
+		if err != nil {
+			return false, err
+		}
+		res, err := fn(a.Ops(), a, ins.Pos)
+		if err != nil {
+			return false, err
+		}
+		v.push(res)
+		return false, nil
+	}
+}
+
 func (v *VM) Run(prog *Program) error {
 	v.globals = make([]Value, prog.NumGlobals)
 	v.stack = v.stack[:0]
 	v.frames = v.frames[:0]
 	v.ip = 0
 
-	code := prog.Code
-	for v.ip < len(code) {
-		ins := code[v.ip]
+	for v.ip < len(prog.Code) {
+		ins := prog.Code[v.ip]
 		v.ip++
 
-		switch ins.Op {
-		case OpPushInt:
-			v.push(IntVal(ins.Arg))
-
-		case OpPushFloat:
-			v.push(FloatVal(math.Float64frombits(uint64(ins.Arg))))
-
-		case OpPushBool:
-			v.push(BoolVal(ins.Arg != 0))
-
-		case OpDup:
-			if len(v.stack) == 0 {
-				return newRuntimeError(ins.Pos, "stack underflow")
-			}
-			v.push(v.stack[len(v.stack)-1])
-
-		case OpPop:
-			if _, err := v.pop(ins.Pos); err != nil {
-				return err
-			}
-
-		case OpAdd:
-			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
-				return ops.Add(a, b, pos)
-			}); err != nil {
-				return err
-			}
-
-		case OpSub:
-			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
-				return ops.Sub(a, b, pos)
-			}); err != nil {
-				return err
-			}
-
-		case OpMul:
-			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
-				return ops.Mul(a, b, pos)
-			}); err != nil {
-				return err
-			}
-
-		case OpDiv:
-			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
-				return ops.Div(a, b, pos)
-			}); err != nil {
-				return err
-			}
-
-		case OpMod:
-			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
-				return ops.Mod(a, b, pos)
-			}); err != nil {
-				return err
-			}
-
-		case OpNeg:
-			a, err := v.pop(ins.Pos)
-			if err != nil {
-				return err
-			}
-			res, err := a.Ops().Neg(a, ins.Pos)
-			if err != nil {
-				return err
-			}
-			v.push(res)
-
-		case OpNot:
-			a, err := v.pop(ins.Pos)
-			if err != nil {
-				return err
-			}
-			res, err := a.Ops().Not(a, ins.Pos)
-			if err != nil {
-				return err
-			}
-			v.push(res)
-
-		case OpEq:
-			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
-				return ops.Eq(a, b, pos)
-			}); err != nil {
-				return err
-			}
-
-		case OpNeq:
-			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
-				return ops.Neq(a, b, pos)
-			}); err != nil {
-				return err
-			}
-
-		case OpLt:
-			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
-				return ops.Lt(a, b, pos)
-			}); err != nil {
-				return err
-			}
-
-		case OpLte:
-			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
-				return ops.Lte(a, b, pos)
-			}); err != nil {
-				return err
-			}
-
-		case OpGt:
-			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
-				return ops.Gt(a, b, pos)
-			}); err != nil {
-				return err
-			}
-
-		case OpGte:
-			if err := v.execBinary(ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
-				return ops.Gte(a, b, pos)
-			}); err != nil {
-				return err
-			}
-
-		case OpJump:
-			v.ip = int(ins.Arg)
-
-		case OpJumpIfFalse:
-			cond, err := v.pop(ins.Pos)
-			if err != nil {
-				return err
-			}
-			if !cond.Bool {
-				v.ip = int(ins.Arg)
-			}
-
-		case OpJumpIfTrue:
-			cond, err := v.pop(ins.Pos)
-			if err != nil {
-				return err
-			}
-			if cond.Bool {
-				v.ip = int(ins.Arg)
-			}
-
-		case OpLoadGlobal:
-			idx := int(ins.Arg)
-			if idx < 0 || idx >= len(v.globals) {
-				return newRuntimeError(ins.Pos, "invalid global slot %d", idx)
-			}
-			v.push(v.globals[idx])
-
-		case OpStoreGlobal:
-			val, err := v.pop(ins.Pos)
-			if err != nil {
-				return err
-			}
-			idx := int(ins.Arg)
-			if idx < 0 || idx >= len(v.globals) {
-				return newRuntimeError(ins.Pos, "invalid global slot %d", idx)
-			}
-			v.globals[idx] = val
-
-		case OpLoadLocal:
-			if len(v.frames) == 0 {
-				return newRuntimeError(ins.Pos, "local access outside function")
-			}
-			idx := v.frames[len(v.frames)-1].base + int(ins.Arg)
-			if ins.Arg < 0 || idx >= len(v.stack) {
-				return newRuntimeError(ins.Pos, "invalid local slot %d", ins.Arg)
-			}
-			v.push(v.stack[idx])
-
-		case OpStoreLocal:
-			if len(v.frames) == 0 {
-				return newRuntimeError(ins.Pos, "local store outside function")
-			}
-			val, err := v.pop(ins.Pos)
-			if err != nil {
-				return err
-			}
-			idx := v.frames[len(v.frames)-1].base + int(ins.Arg)
-			if ins.Arg < 0 || idx >= len(v.stack) {
-				return newRuntimeError(ins.Pos, "invalid local slot %d", ins.Arg)
-			}
-			v.stack[idx] = val
-
-		case OpCall:
-			funcIdx := int(ins.Arg)
-			if funcIdx < 0 || funcIdx >= len(prog.Functions) {
-				return newRuntimeError(ins.Pos, "invalid function index %d", funcIdx)
-			}
-			if len(v.frames) >= maxCallDepth {
-				return newRuntimeError(ins.Pos, "stack overflow: max call depth exceeded")
-			}
-			fn := prog.Functions[funcIdx]
-			if len(v.stack) < fn.Arity {
-				return newRuntimeError(ins.Pos, "stack underflow on call to %s", fn.Name)
-			}
-			base := len(v.stack) - fn.Arity
-			for i := fn.Arity; i < fn.NumLocals; i++ {
-				v.stack = append(v.stack, Value{})
-			}
-			v.frames = append(v.frames, callFrame{retIP: v.ip, base: base})
-			v.ip = fn.Addr
-
-		case OpReturn:
-			if len(v.frames) == 0 {
-				return newRuntimeError(ins.Pos, "return outside function")
-			}
-			frame := v.frames[len(v.frames)-1]
-			v.frames = v.frames[:len(v.frames)-1]
-			v.stack = v.stack[:frame.base]
-			v.ip = frame.retIP
-
-		case OpReturnVal:
-			if len(v.frames) == 0 {
-				return newRuntimeError(ins.Pos, "return outside function")
-			}
-			retVal, err := v.pop(ins.Pos)
-			if err != nil {
-				return err
-			}
-			frame := v.frames[len(v.frames)-1]
-			v.frames = v.frames[:len(v.frames)-1]
-			v.stack = v.stack[:frame.base]
-			v.push(retVal)
-			v.ip = frame.retIP
-
-		case OpHalt:
-			return nil
-
-		case OpCallPrintln:
-			x, err := v.pop(ins.Pos)
-			if err != nil {
-				return err
-			}
-			if _, err := fmt.Fprintln(v.out, x.Ops().Format(x)); err != nil {
-				return newRuntimeError(ins.Pos, "output error: %v", err)
-			}
-
-		case OpCallReadInt:
-			x, err := v.readInt(ins.Pos)
-			if err != nil {
-				return err
-			}
-			v.push(IntVal(x))
-
-		case OpCallReadFloat:
-			x, err := v.readFloat(ins.Pos)
-			if err != nil {
-				return err
-			}
-			v.push(FloatVal(x))
-
-		case OpCallAbs:
-			x, err := v.pop(ins.Pos)
-			if err != nil {
-				return err
-			}
-			res, err := x.Ops().Abs(x, ins.Pos)
-			if err != nil {
-				return err
-			}
-			v.push(res)
-
-		case OpCallMin:
-			res, err := v.popVariadicFold(int(ins.Arg), ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
-				return ops.Min(a, b, pos)
-			})
-			if err != nil {
-				return err
-			}
-			v.push(res)
-
-		case OpCallMax:
-			res, err := v.popVariadicFold(int(ins.Arg), ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
-				return ops.Max(a, b, pos)
-			})
-			if err != nil {
-				return err
-			}
-			v.push(res)
-
-		case OpCallToFloat:
-			x, err := v.pop(ins.Pos)
-			if err != nil {
-				return err
-			}
-			v.push(FloatVal(float64(x.Int)))
-
-		case OpCallToInt:
-			x, err := v.pop(ins.Pos)
-			if err != nil {
-				return err
-			}
-			// -2^63 представимо точно, +2^63 уже переполняет int64
-			if math.IsNaN(x.Float) || math.IsInf(x.Float, 0) ||
-				x.Float < -9223372036854775808.0 || x.Float >= 9223372036854775808.0 {
-				return newRuntimeError(ins.Pos, "integer overflow in toInt")
-			}
-			v.push(IntVal(int64(x.Float)))
-
-		default:
+		if int(ins.Op) >= len(opTable) || opTable[ins.Op] == nil {
 			return newRuntimeError(ins.Pos, "unknown opcode %d", ins.Op)
 		}
+		halt, err := opTable[ins.Op](v, prog, ins)
+		if err != nil {
+			return err
+		}
+		if halt {
+			return nil
+		}
 	}
-
 	return nil
+}
+
+func (v *VM) opPushInt(_ *Program, ins Instruction) (bool, error) {
+	v.push(IntVal(ins.Arg))
+	return false, nil
+}
+
+func (v *VM) opPushFloat(_ *Program, ins Instruction) (bool, error) {
+	v.push(FloatVal(math.Float64frombits(uint64(ins.Arg))))
+	return false, nil
+}
+
+func (v *VM) opPushBool(_ *Program, ins Instruction) (bool, error) {
+	v.push(BoolVal(ins.Arg != 0))
+	return false, nil
+}
+
+func (v *VM) opDup(_ *Program, ins Instruction) (bool, error) {
+	if len(v.stack) == 0 {
+		return false, newRuntimeError(ins.Pos, "stack underflow")
+	}
+	v.push(v.stack[len(v.stack)-1])
+	return false, nil
+}
+
+func (v *VM) opPop(_ *Program, ins Instruction) (bool, error) {
+	_, err := v.pop(ins.Pos)
+	return false, err
+}
+
+func (v *VM) opJump(_ *Program, ins Instruction) (bool, error) {
+	v.ip = int(ins.Arg)
+	return false, nil
+}
+
+func (v *VM) opJumpIfFalse(_ *Program, ins Instruction) (bool, error) {
+	cond, err := v.pop(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	if !cond.Bool {
+		v.ip = int(ins.Arg)
+	}
+	return false, nil
+}
+
+func (v *VM) opJumpIfTrue(_ *Program, ins Instruction) (bool, error) {
+	cond, err := v.pop(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	if cond.Bool {
+		v.ip = int(ins.Arg)
+	}
+	return false, nil
+}
+
+func (v *VM) opLoadGlobal(_ *Program, ins Instruction) (bool, error) {
+	idx := int(ins.Arg)
+	if idx < 0 || idx >= len(v.globals) {
+		return false, newRuntimeError(ins.Pos, "invalid global slot %d", idx)
+	}
+	v.push(v.globals[idx])
+	return false, nil
+}
+
+func (v *VM) opStoreGlobal(_ *Program, ins Instruction) (bool, error) {
+	val, err := v.pop(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	idx := int(ins.Arg)
+	if idx < 0 || idx >= len(v.globals) {
+		return false, newRuntimeError(ins.Pos, "invalid global slot %d", idx)
+	}
+	v.globals[idx] = val
+	return false, nil
+}
+
+func (v *VM) opLoadLocal(_ *Program, ins Instruction) (bool, error) {
+	if len(v.frames) == 0 {
+		return false, newRuntimeError(ins.Pos, "local access outside function")
+	}
+	idx := v.frames[len(v.frames)-1].base + int(ins.Arg)
+	if ins.Arg < 0 || idx >= len(v.stack) {
+		return false, newRuntimeError(ins.Pos, "invalid local slot %d", ins.Arg)
+	}
+	v.push(v.stack[idx])
+	return false, nil
+}
+
+func (v *VM) opStoreLocal(_ *Program, ins Instruction) (bool, error) {
+	if len(v.frames) == 0 {
+		return false, newRuntimeError(ins.Pos, "local store outside function")
+	}
+	val, err := v.pop(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	idx := v.frames[len(v.frames)-1].base + int(ins.Arg)
+	if ins.Arg < 0 || idx >= len(v.stack) {
+		return false, newRuntimeError(ins.Pos, "invalid local slot %d", ins.Arg)
+	}
+	v.stack[idx] = val
+	return false, nil
+}
+
+func (v *VM) opCall(prog *Program, ins Instruction) (bool, error) {
+	funcIdx := int(ins.Arg)
+	if funcIdx < 0 || funcIdx >= len(prog.Functions) {
+		return false, newRuntimeError(ins.Pos, "invalid function index %d", funcIdx)
+	}
+	if len(v.frames) >= maxCallDepth {
+		return false, newRuntimeError(ins.Pos, "stack overflow: max call depth exceeded")
+	}
+	fn := prog.Functions[funcIdx]
+	if len(v.stack) < fn.Arity {
+		return false, newRuntimeError(ins.Pos, "stack underflow on call to %s", fn.Name)
+	}
+	base := len(v.stack) - fn.Arity
+	for i := fn.Arity; i < fn.NumLocals; i++ {
+		v.stack = append(v.stack, Value{})
+	}
+	v.frames = append(v.frames, callFrame{retIP: v.ip, base: base})
+	v.ip = fn.Addr
+	return false, nil
+}
+
+func (v *VM) opReturn(_ *Program, ins Instruction) (bool, error) {
+	if len(v.frames) == 0 {
+		return false, newRuntimeError(ins.Pos, "return outside function")
+	}
+	frame := v.frames[len(v.frames)-1]
+	v.frames = v.frames[:len(v.frames)-1]
+	v.stack = v.stack[:frame.base]
+	v.ip = frame.retIP
+	return false, nil
+}
+
+func (v *VM) opReturnVal(_ *Program, ins Instruction) (bool, error) {
+	if len(v.frames) == 0 {
+		return false, newRuntimeError(ins.Pos, "return outside function")
+	}
+	retVal, err := v.pop(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	frame := v.frames[len(v.frames)-1]
+	v.frames = v.frames[:len(v.frames)-1]
+	v.stack = v.stack[:frame.base]
+	v.push(retVal)
+	v.ip = frame.retIP
+	return false, nil
+}
+
+func (v *VM) opCallPrintln(_ *Program, ins Instruction) (bool, error) {
+	x, err := v.pop(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	if _, err := fmt.Fprintln(v.out, x.Ops().Format(x)); err != nil {
+		return false, newRuntimeError(ins.Pos, "output error: %v", err)
+	}
+	return false, nil
+}
+
+func (v *VM) opCallReadInt(_ *Program, ins Instruction) (bool, error) {
+	x, err := v.readInt(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	v.push(IntVal(x))
+	return false, nil
+}
+
+func (v *VM) opCallReadFloat(_ *Program, ins Instruction) (bool, error) {
+	x, err := v.readFloat(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	v.push(FloatVal(x))
+	return false, nil
+}
+
+func (v *VM) opCallMin(_ *Program, ins Instruction) (bool, error) {
+	res, err := v.popVariadicFold(int(ins.Arg), ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+		return ops.Min(a, b, pos)
+	})
+	if err != nil {
+		return false, err
+	}
+	v.push(res)
+	return false, nil
+}
+
+func (v *VM) opCallMax(_ *Program, ins Instruction) (bool, error) {
+	res, err := v.popVariadicFold(int(ins.Arg), ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
+		return ops.Max(a, b, pos)
+	})
+	if err != nil {
+		return false, err
+	}
+	v.push(res)
+	return false, nil
+}
+
+func (v *VM) opCallToFloat(_ *Program, ins Instruction) (bool, error) {
+	x, err := v.pop(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	v.push(FloatVal(float64(x.Int)))
+	return false, nil
+}
+
+func (v *VM) opCallToInt(_ *Program, ins Instruction) (bool, error) {
+	x, err := v.pop(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	if math.IsNaN(x.Float) || math.IsInf(x.Float, 0) || x.Float < minInt64Float || x.Float >= maxInt64BoundFloat {
+		return false, newRuntimeError(ins.Pos, "integer overflow in toInt")
+	}
+	v.push(IntVal(int64(x.Float)))
+	return false, nil
 }
 
 func (v *VM) execBinary(pos lex.SrcPos, fn func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error)) error {

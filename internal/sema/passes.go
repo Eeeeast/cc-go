@@ -8,17 +8,33 @@ import (
 	"compiler/internal/lex"
 )
 
+const (
+	nameMain      = "main"
+	nameInt       = "int"
+	nameFloat     = "float"
+	nameBool      = "bool"
+	nameFmt       = "fmt"
+	nameAbs       = "abs"
+	nameMin       = "min"
+	nameMax       = "max"
+	nameToFloat   = "toFloat"
+	nameToInt     = "toInt"
+	namePrintln   = "fmt.Println"
+	nameReadInt   = "fmt.ReadInt"
+	nameReadFloat = "fmt.ReadFloat"
+)
+
 var reservedNames = map[string]bool{
-	"main":    true,
-	"int":     true,
-	"float":   true,
-	"bool":    true,
-	"fmt":     true,
-	"abs":     true,
-	"min":     true,
-	"max":     true,
-	"toFloat": true,
-	"toInt":   true,
+	nameMain:    true,
+	nameInt:     true,
+	nameFloat:   true,
+	nameBool:    true,
+	nameFmt:     true,
+	nameAbs:     true,
+	nameMin:     true,
+	nameMax:     true,
+	nameToFloat: true,
+	nameToInt:   true,
 }
 
 type varSym struct {
@@ -45,14 +61,14 @@ type semaContext struct {
 }
 
 var builtinNames = map[string]bool{
-	"fmt.Println":   true,
-	"fmt.ReadInt":   true,
-	"fmt.ReadFloat": true,
-	"abs":           true,
-	"min":           true,
-	"max":           true,
-	"toFloat":       true,
-	"toInt":         true,
+	namePrintln:   true,
+	nameReadInt:   true,
+	nameReadFloat: true,
+	nameAbs:       true,
+	nameMin:       true,
+	nameMax:       true,
+	nameToFloat:   true,
+	nameToInt:     true,
 }
 
 func Analyze(prog *ast.Program) (*Result, error) {
@@ -94,64 +110,73 @@ func (p *declarationsPass) VisitProgram(n *ast.Program) error {
 	for _, decl := range n.Decls {
 		switch d := decl.(type) {
 		case *ast.VarDecl:
-			if reservedNames[d.Name] {
-				return newSemanticError(d.SrcPos, "cannot declare variable with reserved name %q", d.Name)
+			if err := p.registerGlobalVar(d); err != nil {
+				return err
 			}
-			if _, exists := p.ctx.globals[d.Name]; exists {
-				return newSemanticError(d.SrcPos, "global variable %q already declared", d.Name)
-			}
-			if _, exists := p.ctx.funcs[d.Name]; exists {
-				return newSemanticError(d.SrcPos, "name %q conflicts with function", d.Name)
-			}
-			vt, _ := ast.ParseValType(d.Type)
-			slot := len(p.ctx.globals)
-			d.ValType = vt
-			d.Slot = slot
-			d.IsGlobal = true
-			p.ctx.globals[d.Name] = varSym{slot: slot, valType: vt}
-
 		case *ast.FuncDecl:
-			if d.Name != "main" && reservedNames[d.Name] {
-				return newSemanticError(d.SrcPos, "cannot declare function with reserved name %q", d.Name)
-			}
-			if _, exists := p.ctx.funcs[d.Name]; exists {
-				return newSemanticError(d.SrcPos, "function %q already declared", d.Name)
-			}
-			if _, exists := p.ctx.globals[d.Name]; exists {
-				return newSemanticError(d.SrcPos, "name %q conflicts with global variable", d.Name)
-			}
-
-			retType := ast.TypeVoid
-			if d.ReturnType != "" {
-				retType, _ = ast.ParseValType(d.ReturnType)
-			}
-			if d.Name == "main" && (len(d.Params) != 0 || retType != ast.TypeVoid) {
-				return newSemanticError(d.SrcPos, "function 'main' must have no parameters and no return value")
-			}
-
-			paramTypes := make([]ast.ValType, len(d.Params))
-			for i := range d.Params {
-				pt, _ := ast.ParseValType(d.Params[i].Type)
-				d.Params[i].ValType = pt
-				paramTypes[i] = pt
-			}
-
-			idx := len(p.ctx.funcs)
-			d.RetType = retType
-			d.FuncIndex = idx
-			p.ctx.funcs[d.Name] = funcSym{
-				index:      idx,
-				paramTypes: paramTypes,
-				retType:    retType,
+			if err := p.registerFuncDecl(d); err != nil {
+				return err
 			}
 		}
 	}
 
-	mainSym, ok := p.ctx.funcs["main"]
+	mainSym, ok := p.ctx.funcs[nameMain]
 	if !ok {
 		return newSemanticError(n.SrcPos, "missing entry point function 'main'")
 	}
 	p.ctx.result.MainIndex = mainSym.index
+	return nil
+}
+
+func (p *declarationsPass) registerGlobalVar(d *ast.VarDecl) error {
+	if reservedNames[d.Name] {
+		return newSemanticError(d.SrcPos, "cannot declare variable with reserved name %q", d.Name)
+	}
+	if _, exists := p.ctx.globals[d.Name]; exists {
+		return newSemanticError(d.SrcPos, "global variable %q already declared", d.Name)
+	}
+	if _, exists := p.ctx.funcs[d.Name]; exists {
+		return newSemanticError(d.SrcPos, "name %q conflicts with function", d.Name)
+	}
+	vt, _ := ast.ParseValType(d.Type)
+	slot := len(p.ctx.globals)
+	d.ValType = vt
+	d.Slot = slot
+	d.IsGlobal = true
+	p.ctx.globals[d.Name] = varSym{slot: slot, valType: vt}
+	return nil
+}
+
+func (p *declarationsPass) registerFuncDecl(d *ast.FuncDecl) error {
+	if d.Name != nameMain && reservedNames[d.Name] {
+		return newSemanticError(d.SrcPos, "cannot declare function with reserved name %q", d.Name)
+	}
+	if _, exists := p.ctx.funcs[d.Name]; exists {
+		return newSemanticError(d.SrcPos, "function %q already declared", d.Name)
+	}
+	if _, exists := p.ctx.globals[d.Name]; exists {
+		return newSemanticError(d.SrcPos, "name %q conflicts with global variable", d.Name)
+	}
+
+	retType := ast.TypeVoid
+	if d.ReturnType != "" {
+		retType, _ = ast.ParseValType(d.ReturnType)
+	}
+	if d.Name == nameMain && (len(d.Params) != 0 || retType != ast.TypeVoid) {
+		return newSemanticError(d.SrcPos, "function 'main' must have no parameters and no return value")
+	}
+
+	paramTypes := make([]ast.ValType, len(d.Params))
+	for i := range d.Params {
+		pt, _ := ast.ParseValType(d.Params[i].Type)
+		d.Params[i].ValType = pt
+		paramTypes[i] = pt
+	}
+
+	idx := len(p.ctx.funcs)
+	d.RetType = retType
+	d.FuncIndex = idx
+	p.ctx.funcs[d.Name] = funcSym{index: idx, paramTypes: paramTypes, retType: retType}
 	return nil
 }
 
@@ -283,7 +308,7 @@ func (p *nameResolutionPass) VisitIdentExpr(n *ast.IdentExpr) error {
 }
 
 func (p *nameResolutionPass) VisitCallExpr(n *ast.CallExpr) error {
-	if n.Callee == "main" {
+	if n.Callee == nameMain {
 		return newSemanticError(n.SrcPos, "explicit call to 'main' is forbidden")
 	}
 	for _, arg := range n.Args {
@@ -519,72 +544,81 @@ func (p *typeCheckPass) VisitCallExpr(n *ast.CallExpr) error {
 }
 
 func (p *typeCheckPass) checkBuiltinCall(n *ast.CallExpr) error {
-	argc := len(n.Args)
 	switch n.Callee {
-	case "fmt.Println":
-		if argc != 1 {
-			return newSemanticError(n.SrcPos, "fmt.Println expects 1 argument, got %d", argc)
-		}
-		if n.Args[0].ExprType() == ast.TypeVoid {
-			return newSemanticError(n.Args[0].Pos(), "fmt.Println cannot print void value")
-		}
-		n.ValType = ast.TypeVoid
-
-	case "fmt.ReadInt":
-		if argc != 0 {
-			return newSemanticError(n.SrcPos, "fmt.ReadInt expects 0 arguments, got %d", argc)
-		}
-		n.ValType = ast.TypeInt
-
-	case "fmt.ReadFloat":
-		if argc != 0 {
-			return newSemanticError(n.SrcPos, "fmt.ReadFloat expects 0 arguments, got %d", argc)
-		}
-		n.ValType = ast.TypeFloat
-
-	case "abs":
-		if argc != 1 {
-			return newSemanticError(n.SrcPos, "abs expects 1 argument, got %d", argc)
-		}
-		t := n.Args[0].ExprType()
-		if !t.IsNumeric() {
-			return newSemanticError(n.Args[0].Pos(), "abs expects numeric argument, got %s", t)
-		}
-		n.ValType = t
-
-	case "min", "max":
-		if argc < 1 {
-			return newSemanticError(n.SrcPos, "%s expects at least 1 argument", n.Callee)
-		}
-		firstType := n.Args[0].ExprType()
-		if !firstType.IsNumeric() {
-			return newSemanticError(n.Args[0].Pos(), "%s expects numeric arguments, got %s", n.Callee, firstType)
-		}
-		for i := 1; i < argc; i++ {
-			if n.Args[i].ExprType() != firstType {
-				return newSemanticError(n.Args[i].Pos(), "%s arguments must all have type %s, got %s", n.Callee, firstType, n.Args[i].ExprType())
-			}
-		}
-		n.ValType = firstType
-
-	case "toFloat":
-		if argc != 1 {
-			return newSemanticError(n.SrcPos, "toFloat expects 1 argument, got %d", argc)
-		}
-		if n.Args[0].ExprType() != ast.TypeInt {
-			return newSemanticError(n.Args[0].Pos(), "toFloat expects int argument, got %s", n.Args[0].ExprType())
-		}
-		n.ValType = ast.TypeFloat
-
-	case "toInt":
-		if argc != 1 {
-			return newSemanticError(n.SrcPos, "toInt expects 1 argument, got %d", argc)
-		}
-		if n.Args[0].ExprType() != ast.TypeFloat {
-			return newSemanticError(n.Args[0].Pos(), "toInt expects float argument, got %s", n.Args[0].ExprType())
-		}
-		n.ValType = ast.TypeInt
+	case namePrintln:
+		return p.checkPrintlnCall(n)
+	case nameReadInt:
+		return p.checkZeroArgBuiltin(n, ast.TypeInt)
+	case nameReadFloat:
+		return p.checkZeroArgBuiltin(n, ast.TypeFloat)
+	case nameAbs:
+		return p.checkAbsCall(n)
+	case nameMin, nameMax:
+		return p.checkMinMaxCall(n)
+	case nameToFloat:
+		return p.checkConvertCall(n, ast.TypeInt, ast.TypeFloat)
+	case nameToInt:
+		return p.checkConvertCall(n, ast.TypeFloat, ast.TypeInt)
 	}
+	return nil
+}
+
+func (p *typeCheckPass) checkZeroArgBuiltin(n *ast.CallExpr, ret ast.ValType) error {
+	if len(n.Args) != 0 {
+		return newSemanticError(n.SrcPos, "%s expects 0 arguments, got %d", n.Callee, len(n.Args))
+	}
+	n.ValType = ret
+	return nil
+}
+
+func (p *typeCheckPass) checkPrintlnCall(n *ast.CallExpr) error {
+	if len(n.Args) != 1 {
+		return newSemanticError(n.SrcPos, "fmt.Println expects 1 argument, got %d", len(n.Args))
+	}
+	if n.Args[0].ExprType() == ast.TypeVoid {
+		return newSemanticError(n.Args[0].Pos(), "fmt.Println cannot print void value")
+	}
+	n.ValType = ast.TypeVoid
+	return nil
+}
+
+func (p *typeCheckPass) checkAbsCall(n *ast.CallExpr) error {
+	if len(n.Args) != 1 {
+		return newSemanticError(n.SrcPos, "abs expects 1 argument, got %d", len(n.Args))
+	}
+	t := n.Args[0].ExprType()
+	if !t.IsNumeric() {
+		return newSemanticError(n.Args[0].Pos(), "abs expects numeric argument, got %s", t)
+	}
+	n.ValType = t
+	return nil
+}
+
+func (p *typeCheckPass) checkMinMaxCall(n *ast.CallExpr) error {
+	if len(n.Args) < 1 {
+		return newSemanticError(n.SrcPos, "%s expects at least 1 argument", n.Callee)
+	}
+	firstType := n.Args[0].ExprType()
+	if !firstType.IsNumeric() {
+		return newSemanticError(n.Args[0].Pos(), "%s expects numeric arguments, got %s", n.Callee, firstType)
+	}
+	for i := 1; i < len(n.Args); i++ {
+		if n.Args[i].ExprType() != firstType {
+			return newSemanticError(n.Args[i].Pos(), "%s arguments must all have type %s, got %s", n.Callee, firstType, n.Args[i].ExprType())
+		}
+	}
+	n.ValType = firstType
+	return nil
+}
+
+func (p *typeCheckPass) checkConvertCall(n *ast.CallExpr, expected, ret ast.ValType) error {
+	if len(n.Args) != 1 {
+		return newSemanticError(n.SrcPos, "%s expects 1 argument, got %d", n.Callee, len(n.Args))
+	}
+	if n.Args[0].ExprType() != expected {
+		return newSemanticError(n.Args[0].Pos(), "%s expects %s argument, got %s", n.Callee, expected, n.Args[0].ExprType())
+	}
+	n.ValType = ret
 	return nil
 }
 

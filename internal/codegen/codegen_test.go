@@ -37,18 +37,6 @@ func gen(t *testing.T, src string) *vm.Program {
 	return code
 }
 
-func genErr(t *testing.T, src string) error {
-	t.Helper()
-	prog := parseAST(t, src)
-	semRes, err := sema.Analyze(prog)
-	if err != nil {
-		return err
-	}
-	_, err = Generate(prog, semRes)
-	require.Error(t, err)
-	return err
-}
-
 func opcodes(code []vm.Instruction) []vm.OpCode {
 	out := make([]vm.OpCode, len(code))
 	for i, ins := range code {
