@@ -9,32 +9,32 @@ import (
 )
 
 const (
-	nameMain      = "main"
-	nameInt       = "int"
-	nameFloat     = "float"
-	nameBool      = "bool"
-	nameFmt       = "fmt"
-	nameAbs       = "abs"
-	nameMin       = "min"
-	nameMax       = "max"
-	nameToFloat   = "toFloat"
-	nameToInt     = "toInt"
-	namePrintln   = "fmt.Println"
-	nameReadInt   = "fmt.ReadInt"
-	nameReadFloat = "fmt.ReadFloat"
+	NameMain      = "main"
+	NameInt       = "int"
+	NameFloat     = "float"
+	NameBool      = "bool"
+	NameFmt       = "fmt"
+	NameAbs       = "abs"
+	NameMin       = "min"
+	NameMax       = "max"
+	NameToFloat   = "toFloat"
+	NameToInt     = "toInt"
+	NamePrintln   = "fmt.Println"
+	NameReadInt   = "fmt.ReadInt"
+	NameReadFloat = "fmt.ReadFloat"
 )
 
 var reservedNames = map[string]bool{
-	nameMain:    true,
-	nameInt:     true,
-	nameFloat:   true,
-	nameBool:    true,
-	nameFmt:     true,
-	nameAbs:     true,
-	nameMin:     true,
-	nameMax:     true,
-	nameToFloat: true,
-	nameToInt:   true,
+	NameMain:    true,
+	NameInt:     true,
+	NameFloat:   true,
+	NameBool:    true,
+	NameFmt:     true,
+	NameAbs:     true,
+	NameMin:     true,
+	NameMax:     true,
+	NameToFloat: true,
+	NameToInt:   true,
 }
 
 type varSym struct {
@@ -61,14 +61,14 @@ type semaContext struct {
 }
 
 var builtinNames = map[string]bool{
-	namePrintln:   true,
-	nameReadInt:   true,
-	nameReadFloat: true,
-	nameAbs:       true,
-	nameMin:       true,
-	nameMax:       true,
-	nameToFloat:   true,
-	nameToInt:     true,
+	NamePrintln:   true,
+	NameReadInt:   true,
+	NameReadFloat: true,
+	NameAbs:       true,
+	NameMin:       true,
+	NameMax:       true,
+	NameToFloat:   true,
+	NameToInt:     true,
 }
 
 func Analyze(prog *ast.Program) (*Result, error) {
@@ -120,7 +120,7 @@ func (p *declarationsPass) VisitProgram(n *ast.Program) error {
 		}
 	}
 
-	mainSym, ok := p.ctx.funcs[nameMain]
+	mainSym, ok := p.ctx.funcs[NameMain]
 	if !ok {
 		return newSemanticError(n.SrcPos, "missing entry point function 'main'")
 	}
@@ -148,7 +148,7 @@ func (p *declarationsPass) registerGlobalVar(d *ast.VarDecl) error {
 }
 
 func (p *declarationsPass) registerFuncDecl(d *ast.FuncDecl) error {
-	if d.Name != nameMain && reservedNames[d.Name] {
+	if d.Name != NameMain && reservedNames[d.Name] {
 		return newSemanticError(d.SrcPos, "cannot declare function with reserved name %q", d.Name)
 	}
 	if _, exists := p.ctx.funcs[d.Name]; exists {
@@ -162,7 +162,7 @@ func (p *declarationsPass) registerFuncDecl(d *ast.FuncDecl) error {
 	if d.ReturnType != "" {
 		retType, _ = ast.ParseValType(d.ReturnType)
 	}
-	if d.Name == nameMain && (len(d.Params) != 0 || retType != ast.TypeVoid) {
+	if d.Name == NameMain && (len(d.Params) != 0 || retType != ast.TypeVoid) {
 		return newSemanticError(d.SrcPos, "function 'main' must have no parameters and no return value")
 	}
 
@@ -308,7 +308,7 @@ func (p *nameResolutionPass) VisitIdentExpr(n *ast.IdentExpr) error {
 }
 
 func (p *nameResolutionPass) VisitCallExpr(n *ast.CallExpr) error {
-	if n.Callee == nameMain {
+	if n.Callee == NameMain {
 		return newSemanticError(n.SrcPos, "explicit call to 'main' is forbidden")
 	}
 	for _, arg := range n.Args {
@@ -545,19 +545,19 @@ func (p *typeCheckPass) VisitCallExpr(n *ast.CallExpr) error {
 
 func (p *typeCheckPass) checkBuiltinCall(n *ast.CallExpr) error {
 	switch n.Callee {
-	case namePrintln:
+	case NamePrintln:
 		return p.checkPrintlnCall(n)
-	case nameReadInt:
+	case NameReadInt:
 		return p.checkZeroArgBuiltin(n, ast.TypeInt)
-	case nameReadFloat:
+	case NameReadFloat:
 		return p.checkZeroArgBuiltin(n, ast.TypeFloat)
-	case nameAbs:
+	case NameAbs:
 		return p.checkAbsCall(n)
-	case nameMin, nameMax:
+	case NameMin, NameMax:
 		return p.checkMinMaxCall(n)
-	case nameToFloat:
+	case NameToFloat:
 		return p.checkConvertCall(n, ast.TypeInt, ast.TypeFloat)
-	case nameToInt:
+	case NameToInt:
 		return p.checkConvertCall(n, ast.TypeFloat, ast.TypeInt)
 	}
 	return nil

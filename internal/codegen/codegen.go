@@ -359,21 +359,21 @@ func (g *vmCodegen) VisitCallExpr(n *ast.CallExpr) error {
 	}
 
 	switch n.Callee {
-	case "fmt.Println":
+	case sema.NamePrintln:
 		g.emit(vm.OpCallPrintln, 0, n.SrcPos)
-	case "fmt.ReadInt":
+	case sema.NameReadInt:
 		g.emit(vm.OpCallReadInt, 0, n.SrcPos)
-	case "fmt.ReadFloat":
+	case sema.NameReadFloat:
 		g.emit(vm.OpCallReadFloat, 0, n.SrcPos)
-	case "abs":
+	case sema.NameAbs:
 		g.emit(vm.OpCallAbs, 0, n.SrcPos)
-	case "min":
+	case sema.NameMin:
 		g.emit(vm.OpCallMin, int64(len(n.Args)), n.SrcPos)
-	case "max":
+	case sema.NameMax:
 		g.emit(vm.OpCallMax, int64(len(n.Args)), n.SrcPos)
-	case "toFloat":
+	case sema.NameToFloat:
 		g.emit(vm.OpCallToFloat, 0, n.SrcPos)
-	case "toInt":
+	case sema.NameToInt:
 		g.emit(vm.OpCallToInt, 0, n.SrcPos)
 	}
 	return nil
