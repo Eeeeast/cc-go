@@ -28,7 +28,6 @@ func FloatVal(v float64) Value { return Value{Kind: KindFloat, Float: v} }
 func BoolVal(v bool) Value     { return Value{Kind: KindBool, Bool: v} }
 
 type TypeOps struct {
-	Zero   func() Value
 	Add    func(a, b Value, pos lex.SrcPos) (Value, error)
 	Sub    func(a, b Value, pos lex.SrcPos) (Value, error)
 	Mul    func(a, b Value, pos lex.SrcPos) (Value, error)
@@ -50,7 +49,6 @@ type TypeOps struct {
 
 var typeVTable = [...]TypeOps{
 	KindInt: {
-		Zero: func() Value { return IntVal(0) },
 		Add: func(a, b Value, pos lex.SrcPos) (Value, error) {
 			r, err := checkedAdd(a.Int, b.Int, pos)
 			return IntVal(r), err
@@ -99,7 +97,6 @@ var typeVTable = [...]TypeOps{
 	},
 
 	KindFloat: {
-		Zero: func() Value { return FloatVal(0.0) },
 		Add: func(a, b Value, pos lex.SrcPos) (Value, error) {
 			return checkedFloat(a.Float+b.Float, pos, "addition")
 		},
@@ -141,7 +138,6 @@ var typeVTable = [...]TypeOps{
 	},
 
 	KindBool: {
-		Zero:   func() Value { return BoolVal(false) },
 		Add:    unsupportedBinary("+", "bool"),
 		Sub:    unsupportedBinary("-", "bool"),
 		Mul:    unsupportedBinary("*", "bool"),
