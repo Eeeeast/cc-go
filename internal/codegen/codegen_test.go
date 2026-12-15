@@ -141,9 +141,9 @@ func TestGenerateGlobalVar(t *testing.T) {
 	t.Run("store in main", func(t *testing.T) {
 		prog := gen(t, "var g int; func main() { g = 10; }")
 		require.Equal(t, []vm.OpCode{
-			vm.OpPushInt, vm.OpStoreGlobal, // zero-init g
+			vm.OpPushInt, vm.OpStoreGlobal,
 			vm.OpCall, vm.OpHalt,
-			vm.OpPushInt, vm.OpStoreGlobal, // g = 10;
+			vm.OpPushInt, vm.OpStoreGlobal,
 			vm.OpReturn,
 		}, opcodes(prog.Code))
 	})
