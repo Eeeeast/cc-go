@@ -1,0 +1,15 @@
+var calls int;
+
+func bump() bool {
+    calls = calls + 1;
+    return true;
+}
+
+func main() {
+    fmt.Println(false && bump());
+    fmt.Println(true || bump());
+    fmt.Println(calls);
+    fmt.Println(true && bump());
+    fmt.Println(false || bump());
+    fmt.Println(calls);
+}

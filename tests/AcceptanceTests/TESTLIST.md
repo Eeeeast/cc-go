@@ -20,6 +20,7 @@
 
 Типы и данные:
 - [x] `bool_logic` — `bool`, `&&`, `||`, `!`, short-circuit
+- [x] `short_circuit` — побочный эффект правого операнда при short-circuit
 - [x] `two_numeric_types` — `int`, `float`, `toFloat`, `toInt`
 - [x] `sqrt_newton` — float-арифметика в цикле
 
@@ -37,6 +38,8 @@
 - [x] `logical_int` — `&&` на `int`
 - [x] `not_int` — `!` на `int`
 - [x] `neg_bool` — `-` на `bool`
+- [x] `eq_type_mismatch` — `==`/`!=` на операндах разных типов
+- [x] `compare_type_mismatch` — `<`/`<=`/`>`/`>=` на операндах разных типов
 
 Семантика — инструкции:
 - [x] `if_int` — условие `if` не `bool`
