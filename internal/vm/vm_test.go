@@ -592,3 +592,114 @@ func TestUnknownOpcode(t *testing.T) {
 	_, err := run(t, []Instruction{{Op: OpCode(255), Pos: p()}}, "")
 	require.ErrorContains(t, err, "unknown opcode")
 }
+
+func TestStringsVM(t *testing.T) {
+	prog := &Program{
+		Code: []Instruction{
+			ins(OpPushString, 0),
+			ins(OpPushString, 1),
+			ins(OpAdd, 0),
+			ins(OpDup, 0),
+			ins(OpCallPrintln, 0),
+			ins(OpDup, 0),
+			ins(OpCallLen, 0),
+			ins(OpCallPrintln, 0),
+			insInt(0),
+			insInt(6),
+			ins(OpCallSubstr, 0),
+			ins(OpCallPrintln, 0),
+			ins(OpHalt, 0),
+		},
+		Strings: []string{"привет", " мир"},
+	}
+	out, err := runProg(t, prog, "")
+	require.NoError(t, err)
+	require.Equal(t, "привет мир\n10\nпривет\n", out)
+}
+
+func TestStringConversionsVM(t *testing.T) {
+	prog := &Program{
+		Code: []Instruction{
+			ins(OpPushString, 0),
+			ins(OpCallToInt, 0),
+			ins(OpCallToString, 0),
+			ins(OpCallPrintln, 0),
+			ins(OpPushString, 1),
+			ins(OpCallToFloat, 0),
+			ins(OpCallToString, 0),
+			ins(OpCallPrintln, 0),
+			ins(OpHalt, 0),
+		},
+		Strings: []string{" -42 ", "3.5"},
+	}
+	out, err := runProg(t, prog, "")
+	require.NoError(t, err)
+	require.Equal(t, "-42\n3.5\n", out)
+}
+
+func TestSubstrOutOfBoundsVM(t *testing.T) {
+	prog := &Program{
+		Code: []Instruction{
+			ins(OpPushString, 0),
+			insInt(1),
+			insInt(5),
+			ins(OpCallSubstr, 0),
+		},
+		Strings: []string{"abc"},
+	}
+	_, err := runProg(t, prog, "")
+	require.ErrorContains(t, err, "out of range")
+}
+
+func TestArraysVM(t *testing.T) {
+	prog := &Program{
+		Code: []Instruction{
+			insInt(3),
+			ins(OpMakeArray, int64(KindInt)),
+			ins(OpDup, 0),
+			insInt(1),
+			insInt(99),
+			ins(OpIndexSet, 0),
+			ins(OpDup, 0),
+			ins(OpCallPrintln, 0),
+			insInt(7),
+			ins(OpCallAppend, 0),
+			ins(OpDup, 0),
+			ins(OpCallLen, 0),
+			ins(OpCallPrintln, 0),
+			insInt(3),
+			ins(OpIndexGet, 0),
+			ins(OpCallPrintln, 0),
+			ins(OpHalt, 0),
+		},
+	}
+	out, err := runProg(t, prog, "")
+	require.NoError(t, err)
+	require.Equal(t, "[0 99 0]\n4\n7\n", out)
+}
+
+func TestArrayErrorsVM(t *testing.T) {
+	t.Run("index out of bounds", func(t *testing.T) {
+		prog := &Program{
+			Code: []Instruction{
+				insInt(2),
+				ins(OpMakeArray, int64(KindInt)),
+				insInt(2),
+				ins(OpIndexGet, 0),
+			},
+		}
+		_, err := runProg(t, prog, "")
+		require.ErrorContains(t, err, "out of bounds")
+	})
+
+	t.Run("negative length", func(t *testing.T) {
+		prog := &Program{
+			Code: []Instruction{
+				insInt(-1),
+				ins(OpMakeArray, int64(KindInt)),
+			},
+		}
+		_, err := runProg(t, prog, "")
+		require.ErrorContains(t, err, "negative array length")
+	})
+}

@@ -8,6 +8,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"compiler/internal/lex"
 )
@@ -59,6 +60,7 @@ var opTable = [...]opHandler{
 	OpPushInt:       (*VM).opPushInt,
 	OpPushFloat:     (*VM).opPushFloat,
 	OpPushBool:      (*VM).opPushBool,
+	OpPushString:    (*VM).opPushString,
 	OpDup:           (*VM).opDup,
 	OpPop:           (*VM).opPop,
 	OpAdd:           makeBinOp(func(o *TypeOps, a, b Value, p lex.SrcPos) (Value, error) { return o.Add(a, b, p) }),
@@ -81,6 +83,10 @@ var opTable = [...]opHandler{
 	OpStoreGlobal:   (*VM).opStoreGlobal,
 	OpLoadLocal:     (*VM).opLoadLocal,
 	OpStoreLocal:    (*VM).opStoreLocal,
+	OpMakeArray:     (*VM).opMakeArray,
+	OpNewArray:      (*VM).opNewArray,
+	OpIndexGet:      (*VM).opIndexGet,
+	OpIndexSet:      (*VM).opIndexSet,
 	OpCall:          (*VM).opCall,
 	OpReturn:        (*VM).opReturn,
 	OpReturnVal:     (*VM).opReturnVal,
@@ -88,11 +94,16 @@ var opTable = [...]opHandler{
 	OpCallPrintln:   (*VM).opCallPrintln,
 	OpCallReadInt:   (*VM).opCallReadInt,
 	OpCallReadFloat: (*VM).opCallReadFloat,
+	OpCallReadLine:  (*VM).opCallReadLine,
 	OpCallAbs:       makeUnaryOp(func(o *TypeOps, a Value, p lex.SrcPos) (Value, error) { return o.Abs(a, p) }),
 	OpCallMin:       (*VM).opCallMin,
 	OpCallMax:       (*VM).opCallMax,
 	OpCallToFloat:   (*VM).opCallToFloat,
 	OpCallToInt:     (*VM).opCallToInt,
+	OpCallToString:  (*VM).opCallToString,
+	OpCallLen:       (*VM).opCallLen,
+	OpCallSubstr:    (*VM).opCallSubstr,
+	OpCallAppend:    (*VM).opCallAppend,
 }
 
 func makeBinOp(fn func(*TypeOps, Value, Value, lex.SrcPos) (Value, error)) opHandler {
@@ -152,6 +163,15 @@ func (v *VM) opPushFloat(_ *Program, ins Instruction) (bool, error) {
 
 func (v *VM) opPushBool(_ *Program, ins Instruction) (bool, error) {
 	v.push(BoolVal(ins.Arg != 0))
+	return false, nil
+}
+
+func (v *VM) opPushString(prog *Program, ins Instruction) (bool, error) {
+	idx := int(ins.Arg)
+	if idx < 0 || idx >= len(prog.Strings) {
+		return false, newRuntimeError(ins.Pos, "invalid string constant index %d", idx)
+	}
+	v.push(StringVal(prog.Strings[idx]))
 	return false, nil
 }
 
@@ -245,6 +265,79 @@ func (v *VM) opStoreLocal(_ *Program, ins Instruction) (bool, error) {
 	return false, nil
 }
 
+func (v *VM) opMakeArray(_ *Program, ins Instruction) (bool, error) {
+	lenVal, err := v.pop(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	if lenVal.Int < 0 {
+		return false, newRuntimeError(ins.Pos, "negative array length %d", lenVal.Int)
+	}
+	n := int(lenVal.Int)
+	elems := make([]Value, n)
+	elemKind := ValueKind(ins.Arg)
+	for i := range elems {
+		elems[i] = DefaultValue(elemKind)
+	}
+	v.push(ArrayVal(elems))
+	return false, nil
+}
+
+func (v *VM) opNewArray(_ *Program, ins Instruction) (bool, error) {
+	n := int(ins.Arg)
+	if n < 0 || len(v.stack) < n {
+		return false, newRuntimeError(ins.Pos, "stack underflow")
+	}
+	elems := make([]Value, n)
+	for i := n - 1; i >= 0; i-- {
+		val, err := v.pop(ins.Pos)
+		if err != nil {
+			return false, err
+		}
+		elems[i] = val
+	}
+	v.push(ArrayVal(elems))
+	return false, nil
+}
+
+func (v *VM) opIndexGet(_ *Program, ins Instruction) (bool, error) {
+	idxVal, arrVal, err := v.popTwo(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	if arrVal.Kind != KindArray || arrVal.Arr == nil {
+		return false, newRuntimeError(ins.Pos, "cannot index non-array value")
+	}
+	arr := *arrVal.Arr
+	i := idxVal.Int
+	if i < 0 || i >= int64(len(arr)) {
+		return false, newRuntimeError(ins.Pos, "array index %d out of bounds [0:%d]", i, len(arr))
+	}
+	v.push(arr[i])
+	return false, nil
+}
+
+func (v *VM) opIndexSet(_ *Program, ins Instruction) (bool, error) {
+	val, err := v.pop(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	idxVal, arrVal, err := v.popTwo(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	if arrVal.Kind != KindArray || arrVal.Arr == nil {
+		return false, newRuntimeError(ins.Pos, "cannot index non-array value")
+	}
+	arr := *arrVal.Arr
+	i := idxVal.Int
+	if i < 0 || i >= int64(len(arr)) {
+		return false, newRuntimeError(ins.Pos, "array index %d out of bounds [0:%d]", i, len(arr))
+	}
+	arr[i] = val
+	return false, nil
+}
+
 func (v *VM) opCall(prog *Program, ins Instruction) (bool, error) {
 	funcIdx := int(ins.Arg)
 	if funcIdx < 0 || funcIdx >= len(prog.Functions) {
@@ -322,6 +415,15 @@ func (v *VM) opCallReadFloat(_ *Program, ins Instruction) (bool, error) {
 	return false, nil
 }
 
+func (v *VM) opCallReadLine(_ *Program, ins Instruction) (bool, error) {
+	line, err := v.readRawLine(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	v.push(StringVal(line))
+	return false, nil
+}
+
 func (v *VM) opCallMin(_ *Program, ins Instruction) (bool, error) {
 	res, err := v.popVariadicFold(int(ins.Arg), ins.Pos, func(ops *TypeOps, a, b Value, pos lex.SrcPos) (Value, error) {
 		return ops.Min(a, b, pos)
@@ -349,6 +451,14 @@ func (v *VM) opCallToFloat(_ *Program, ins Instruction) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if x.Kind == KindString {
+		f, err := parseFiniteFloat(x.Str, ins.Pos, "toFloat")
+		if err != nil {
+			return false, err
+		}
+		v.push(FloatVal(f))
+		return false, nil
+	}
 	v.push(FloatVal(float64(x.Int)))
 	return false, nil
 }
@@ -358,10 +468,82 @@ func (v *VM) opCallToInt(_ *Program, ins Instruction) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if x.Kind == KindString {
+		n, err := parseInt64String(x.Str, ins.Pos, "toInt")
+		if err != nil {
+			return false, err
+		}
+		v.push(IntVal(n))
+		return false, nil
+	}
 	if math.IsNaN(x.Float) || math.IsInf(x.Float, 0) || x.Float < minInt64Float || x.Float >= maxInt64BoundFloat {
 		return false, newRuntimeError(ins.Pos, "integer overflow in toInt")
 	}
 	v.push(IntVal(int64(x.Float)))
+	return false, nil
+}
+
+func (v *VM) opCallToString(_ *Program, ins Instruction) (bool, error) {
+	x, err := v.pop(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	v.push(StringVal(x.Ops().Format(x)))
+	return false, nil
+}
+
+func (v *VM) opCallLen(_ *Program, ins Instruction) (bool, error) {
+	x, err := v.pop(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	switch x.Kind {
+	case KindString:
+		v.push(IntVal(int64(utf8.RuneCountInString(x.Str))))
+		return false, nil
+	case KindArray:
+		if x.Arr == nil {
+			v.push(IntVal(0))
+			return false, nil
+		}
+		v.push(IntVal(int64(len(*x.Arr))))
+		return false, nil
+	default:
+		return false, newRuntimeError(ins.Pos, "unsupported argument for len")
+	}
+}
+
+func (v *VM) opCallSubstr(_ *Program, ins Instruction) (bool, error) {
+	lenVal, err := v.pop(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	startVal, strVal, err := v.popTwo(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	runes := []rune(strVal.Str)
+	start, length := startVal.Int, lenVal.Int
+	if start < 0 || length < 0 || start > int64(len(runes)) || length > int64(len(runes))-start {
+		return false, newRuntimeError(ins.Pos, "substr bounds [%d:%d+%d] out of range for string of length %d", start, start, length, len(runes))
+	}
+	v.push(StringVal(string(runes[start : start+length])))
+	return false, nil
+}
+
+func (v *VM) opCallAppend(_ *Program, ins Instruction) (bool, error) {
+	elem, arrVal, err := v.popTwo(ins.Pos)
+	if err != nil {
+		return false, err
+	}
+	if arrVal.Kind != KindArray || arrVal.Arr == nil {
+		return false, newRuntimeError(ins.Pos, "append requires array value")
+	}
+	src := *arrVal.Arr
+	dst := make([]Value, len(src)+1)
+	copy(dst, src)
+	dst[len(src)] = elem
+	v.push(ArrayVal(dst))
 	return false, nil
 }
 
@@ -425,13 +607,47 @@ func (v *VM) popVariadicFold(argc int, pos lex.SrcPos, fn func(ops *TypeOps, a, 
 	return acc, nil
 }
 
-func (v *VM) readLine(pos lex.SrcPos) (string, error) {
+func (v *VM) readRawLine(pos lex.SrcPos) (string, error) {
 	line, err := v.in.ReadString('\n')
 	if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
 		return "", newRuntimeError(pos, "input error: %v", err)
 	}
 	line = strings.TrimPrefix(line, "\ufeff")
+	line = strings.TrimSuffix(line, "\n")
+	line = strings.TrimSuffix(line, "\r")
+	return line, nil
+}
+
+func (v *VM) readLine(pos lex.SrcPos) (string, error) {
+	line, err := v.readRawLine(pos)
+	if err != nil {
+		return "", err
+	}
 	return strings.Trim(line, " \t\r\n"), nil
+}
+
+func parseInt64String(s string, pos lex.SrcPos, ctx string) (int64, error) {
+	trimmed := strings.Trim(s, " \t\r\n")
+	if trimmed == "" {
+		return 0, newRuntimeError(pos, "%s: expected integer, got empty string", ctx)
+	}
+	n, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil {
+		return 0, newRuntimeError(pos, "%s: invalid 64-bit integer %q", ctx, trimmed)
+	}
+	return n, nil
+}
+
+func parseFiniteFloat(s string, pos lex.SrcPos, ctx string) (float64, error) {
+	trimmed := strings.Trim(s, " \t\r\n")
+	if trimmed == "" {
+		return 0, newRuntimeError(pos, "%s: expected float, got empty string", ctx)
+	}
+	f, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, newRuntimeError(pos, "%s: invalid finite float64 %q", ctx, trimmed)
+	}
+	return f, nil
 }
 
 func (v *VM) readInt(pos lex.SrcPos) (int64, error) {
@@ -442,11 +658,7 @@ func (v *VM) readInt(pos lex.SrcPos) (int64, error) {
 	if trimmed == "" {
 		return 0, newRuntimeError(pos, "input error: expected integer, got empty line")
 	}
-	n, err := strconv.ParseInt(trimmed, 10, 64)
-	if err != nil {
-		return 0, newRuntimeError(pos, "input error: invalid 64-bit integer %q", trimmed)
-	}
-	return n, nil
+	return parseInt64String(trimmed, pos, "input error")
 }
 
 func (v *VM) readFloat(pos lex.SrcPos) (float64, error) {
@@ -457,11 +669,7 @@ func (v *VM) readFloat(pos lex.SrcPos) (float64, error) {
 	if trimmed == "" {
 		return 0, newRuntimeError(pos, "input error: expected float, got empty line")
 	}
-	f, err := strconv.ParseFloat(trimmed, 64)
-	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0, newRuntimeError(pos, "input error: invalid finite float64 %q", trimmed)
-	}
-	return f, nil
+	return parseFiniteFloat(trimmed, pos, "input error")
 }
 
 func checkedAdd(a, b int64, pos lex.SrcPos) (int64, error) {

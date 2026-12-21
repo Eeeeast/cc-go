@@ -46,6 +46,8 @@ func (p *AbstractPass) VisitProgram(n *ast.Program) error {
 	return nil
 }
 
+func (p *AbstractPass) VisitTypeDecl(*ast.TypeDecl) error { return nil }
+
 func (p *AbstractPass) VisitVarDecl(n *ast.VarDecl) error {
 	return p.visit(n.Init)
 }
@@ -90,7 +92,10 @@ func (p *AbstractPass) VisitBreakStmt(*ast.BreakStmt) error       { return nil }
 func (p *AbstractPass) VisitContinueStmt(*ast.ContinueStmt) error { return nil }
 
 func (p *AbstractPass) VisitAssignStmt(n *ast.AssignStmt) error {
-	return p.visit(n.Value)
+	if err := p.visit(n.Value); err != nil {
+		return err
+	}
+	return p.visit(n.Target)
 }
 
 func (p *AbstractPass) VisitReturnStmt(n *ast.ReturnStmt) error {
@@ -101,10 +106,31 @@ func (p *AbstractPass) VisitExprStmt(n *ast.ExprStmt) error {
 	return p.visit(n.Expr)
 }
 
-func (p *AbstractPass) VisitIntLiteral(*ast.IntLiteral) error     { return nil }
-func (p *AbstractPass) VisitFloatLiteral(*ast.FloatLiteral) error { return nil }
-func (p *AbstractPass) VisitBoolLiteral(*ast.BoolLiteral) error   { return nil }
-func (p *AbstractPass) VisitIdentExpr(*ast.IdentExpr) error       { return nil }
+func (p *AbstractPass) VisitIntLiteral(*ast.IntLiteral) error       { return nil }
+func (p *AbstractPass) VisitFloatLiteral(*ast.FloatLiteral) error   { return nil }
+func (p *AbstractPass) VisitBoolLiteral(*ast.BoolLiteral) error     { return nil }
+func (p *AbstractPass) VisitStringLiteral(*ast.StringLiteral) error { return nil }
+func (p *AbstractPass) VisitIdentExpr(*ast.IdentExpr) error         { return nil }
+
+func (p *AbstractPass) VisitArrayLiteral(n *ast.ArrayLiteral) error {
+	for _, el := range n.Elements {
+		if err := p.visit(el); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *AbstractPass) VisitMakeExpr(n *ast.MakeExpr) error {
+	return p.visit(n.Len)
+}
+
+func (p *AbstractPass) VisitIndexExpr(n *ast.IndexExpr) error {
+	if err := p.visit(n.Target); err != nil {
+		return err
+	}
+	return p.visit(n.Index)
+}
 
 func (p *AbstractPass) VisitUnaryExpr(n *ast.UnaryExpr) error {
 	return p.visit(n.Operand)

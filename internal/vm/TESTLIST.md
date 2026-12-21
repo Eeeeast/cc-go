@@ -5,6 +5,7 @@
 - [x] `OpPushInt` кладёт `int`
 - [x] `OpPushFloat` кладёт `float`
 - [x] `OpPushBool` кладёт `bool`
+- [x] `OpPushString` кладёт `string` из пула констант
 - [x] `OpDup` дублирует вершину стека
 - [x] `OpPop` снимает значение
 - [x] `OpPop` на пустом стеке даёт `stack underflow`
@@ -45,9 +46,26 @@
 
 ## Преобразования
 
-- [x] `OpCallToFloat` — `int` → `float`
-- [x] `OpCallToInt` — `float` → `int` (округление к нулю)
+- [x] `OpCallToFloat` — `int` → `float` и `string` → `float`
+- [x] `OpCallToInt` — `float` → `int` (округление к нулю) и `string` → `int`
 - [x] `OpCallToInt` при переполнении — `integer overflow in toInt`
+- [x] `OpCallToString` — форматирование значения в `string`
+
+## Строки
+
+- [x] Конкатенация UTF-8 строк через `OpAdd`
+- [x] `OpCallLen` для UTF-8 строки (подсчёт рун)
+- [x] `OpCallSubstr` для UTF-8 строки
+- [x] `OpCallSubstr` при выходе за границы — ошибка
+
+## Массивы
+
+- [x] `OpMakeArray` создаёт массив значений по умолчанию
+- [x] `OpMakeArray` при отрицательной длине — ошибка
+- [x] `OpIndexSet` и `OpIndexGet` — запись и чтение элементов
+- [x] `OpIndexGet` при выходе за границы — ошибка
+- [x] `OpCallAppend` создаёт новый массив с добавленным элементом
+- [x] `OpCallLen` для массива и вывод через `OpCallPrintln`
 
 ## Глобальные переменные
 

@@ -54,7 +54,7 @@ func TestProgram(t *testing.T) {
 		fn := asFunc(t, prog.Decls[0])
 		require.Equal(t, "main", fn.Name)
 		require.Empty(t, fn.Params)
-		require.Empty(t, fn.ReturnType)
+		require.Nil(t, fn.ReturnType)
 		require.NotNil(t, fn.Body)
 		require.Empty(t, fn.Body.Stmts)
 	})
@@ -64,7 +64,7 @@ func TestProgram(t *testing.T) {
 		require.Len(t, prog.Decls, 2)
 		v := asVar(t, prog.Decls[0])
 		require.Equal(t, "g", v.Name)
-		require.Equal(t, "int", v.Type)
+		require.Equal(t, "int", v.Type.String())
 		require.NotNil(t, v.Init)
 		fn := asFunc(t, prog.Decls[1])
 		require.Equal(t, "main", fn.Name)
@@ -129,12 +129,12 @@ func TestFuncDecl(t *testing.T) {
 	t.Run("no params no return", func(t *testing.T) {
 		fn := asFunc(t, parse(t, "func main() {}").Decls[0])
 		require.Empty(t, fn.Params)
-		require.Empty(t, fn.ReturnType)
+		require.Nil(t, fn.ReturnType)
 	})
 
 	t.Run("with return type", func(t *testing.T) {
 		fn := asFunc(t, parse(t, "func f() int { return 1; }").Decls[0])
-		require.Equal(t, "int", fn.ReturnType)
+		require.Equal(t, "int", fn.ReturnType.String())
 		require.Len(t, fn.Body.Stmts, 1)
 		_, ok := fn.Body.Stmts[0].(*ast.ReturnStmt)
 		require.True(t, ok)
@@ -144,7 +144,7 @@ func TestFuncDecl(t *testing.T) {
 		fn := asFunc(t, parse(t, "func add(a int, b int) int { return a + b; }").Decls[0])
 		require.Len(t, fn.Params, 2)
 		require.Equal(t, "a", fn.Params[0].Name)
-		require.Equal(t, "int", fn.Params[0].Type)
+		require.Equal(t, "int", fn.Params[0].Type.String())
 		require.Equal(t, "b", fn.Params[1].Name)
 	})
 
@@ -154,7 +154,7 @@ func TestFuncDecl(t *testing.T) {
 	})
 
 	t.Run("bad type", func(t *testing.T) {
-		parseErr(t, "func f(x string) {}")
+		parseErr(t, "func f(x 123) {}")
 	})
 }
 
@@ -173,7 +173,9 @@ func TestStatements(t *testing.T) {
 		require.Len(t, fn.Body.Stmts, 2)
 		a, ok := fn.Body.Stmts[1].(*ast.AssignStmt)
 		require.True(t, ok)
-		require.Equal(t, "x", a.Name)
+		id, ok := a.Target.(*ast.IdentExpr)
+		require.True(t, ok)
+		require.Equal(t, "x", id.Name)
 	})
 
 	t.Run("assignment with call", func(t *testing.T) {
@@ -348,4 +350,45 @@ func TestParseErrors(t *testing.T) {
 			parseErr(t, c.src)
 		})
 	}
+}
+
+func TestStringsAndArrays(t *testing.T) {
+	t.Run("string literal unescape", func(t *testing.T) {
+		fn := asFunc(t, parse(t, `func main() { var s string = "a\nb\t\"c\"\\"; }`).Decls[0])
+		v := fn.Body.Stmts[0].(*ast.VarDecl)
+		require.Equal(t, "string", v.Type.String())
+		lit, ok := v.Init.(*ast.StringLiteral)
+		require.True(t, ok)
+		require.Equal(t, "a\nb\t\"c\"\\", lit.Value)
+	})
+
+	t.Run("type decl and array literal", func(t *testing.T) {
+		prog := parse(t, "type Ints []int; func main() { var a Ints = Ints{1, 2}; var b []int = []int{}; }")
+		require.Len(t, prog.Decls, 2)
+		td, ok := prog.Decls[0].(*ast.TypeDecl)
+		require.True(t, ok)
+		require.Equal(t, "Ints", td.Name)
+		require.Equal(t, "[]int", td.Type.String())
+	})
+
+	t.Run("make and index assign", func(t *testing.T) {
+		fn := asFunc(t, parse(t, "func main() { var m [][]int = make([][]int, 2); m[0][1] = 42; }").Decls[0])
+		v := fn.Body.Stmts[0].(*ast.VarDecl)
+		require.Equal(t, "[][]int", v.Type.String())
+		mk, ok := v.Init.(*ast.MakeExpr)
+		require.True(t, ok)
+		require.Equal(t, "[][]int", mk.Type.String())
+		asgn, ok := fn.Body.Stmts[1].(*ast.AssignStmt)
+		require.True(t, ok)
+		idx, ok := asgn.Target.(*ast.IndexExpr)
+		require.True(t, ok)
+		_, ok = idx.Target.(*ast.IndexExpr)
+		require.True(t, ok)
+	})
+
+	t.Run("if ident block not parsed as brace literal", func(t *testing.T) {
+		fn := asFunc(t, parse(t, "func main() { var ok bool = true; if ok { ok = false; } }").Decls[0])
+		_, ok := fn.Body.Stmts[1].(*ast.IfStmt)
+		require.True(t, ok)
+	})
 }

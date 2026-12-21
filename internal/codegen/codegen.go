@@ -14,6 +14,7 @@ import (
 var (
 	errUnexpectedUnaryOp  = errors.New("unexpected unary op")
 	errUnexpectedBinaryOp = errors.New("unexpected binary op")
+	errInvalidAssign      = errors.New("invalid assignment target")
 )
 
 type loopContext struct {
@@ -22,18 +23,21 @@ type loopContext struct {
 }
 
 type vmCodegen struct {
-	code    []vm.Instruction
-	fnInfos []vm.FuncInfo
-	sem     *sema.Result
-	loops   []loopContext
+	code      []vm.Instruction
+	fnInfos   []vm.FuncInfo
+	strings   []string
+	stringIdx map[string]int
+	sem       *sema.Result
+	loops     []loopContext
 }
 
 var _ ast.Visitor = (*vmCodegen)(nil)
 
 func Generate(prog *ast.Program, sem *sema.Result) (*vm.Program, error) {
 	g := &vmCodegen{
-		sem:     sem,
-		fnInfos: make([]vm.FuncInfo, sem.FuncCount),
+		sem:       sem,
+		fnInfos:   make([]vm.FuncInfo, sem.FuncCount),
+		stringIdx: make(map[string]int),
 	}
 	if err := prog.Accept(g); err != nil {
 		return nil, err
@@ -41,8 +45,19 @@ func Generate(prog *ast.Program, sem *sema.Result) (*vm.Program, error) {
 	return &vm.Program{
 		Code:       g.code,
 		Functions:  g.fnInfos,
+		Strings:    g.strings,
 		NumGlobals: sem.NumGlobals,
 	}, nil
+}
+
+func (g *vmCodegen) addString(s string) int {
+	if idx, ok := g.stringIdx[s]; ok {
+		return idx
+	}
+	idx := len(g.strings)
+	g.strings = append(g.strings, s)
+	g.stringIdx[s] = idx
+	return idx
 }
 
 func (g *vmCodegen) emit(op vm.OpCode, arg int64, pos lex.SrcPos) int {
@@ -55,14 +70,33 @@ func (g *vmCodegen) patchJump(idx int, target int) {
 	g.code[idx].Arg = int64(target)
 }
 
-func (g *vmCodegen) emitDefaultValue(vt ast.ValType, pos lex.SrcPos) {
-	switch vt {
+func astTypeToVMKind(t *ast.Type) vm.ValueKind {
+	switch t.Kind {
+	case ast.TypeFloat:
+		return vm.KindFloat
+	case ast.TypeBool:
+		return vm.KindBool
+	case ast.TypeString:
+		return vm.KindString
+	case ast.TypeArray:
+		return vm.KindArray
+	default:
+		return vm.KindInt
+	}
+}
+
+func (g *vmCodegen) emitDefaultValue(vt *ast.Type, pos lex.SrcPos) {
+	switch vt.Kind {
 	case ast.TypeInt:
 		g.emit(vm.OpPushInt, 0, pos)
 	case ast.TypeFloat:
 		g.emit(vm.OpPushFloat, int64(math.Float64bits(0.0)), pos)
 	case ast.TypeBool:
 		g.emit(vm.OpPushBool, 0, pos)
+	case ast.TypeString:
+		g.emit(vm.OpPushString, int64(g.addString("")), pos)
+	case ast.TypeArray:
+		g.emit(vm.OpNewArray, 0, pos)
 	}
 }
 
@@ -100,6 +134,10 @@ func (g *vmCodegen) VisitProgram(n *ast.Program) error {
 	return nil
 }
 
+func (g *vmCodegen) VisitTypeDecl(*ast.TypeDecl) error {
+	return nil
+}
+
 func (g *vmCodegen) VisitVarDecl(n *ast.VarDecl) error {
 	if n.Init != nil {
 		if err := n.Init.Accept(g); err != nil {
@@ -121,7 +159,7 @@ func (g *vmCodegen) VisitFuncDecl(n *ast.FuncDecl) error {
 	if err := n.Body.Accept(g); err != nil {
 		return err
 	}
-	if n.RetType == ast.TypeVoid {
+	if n.RetType.IsVoid() {
 		g.emit(vm.OpReturn, 0, n.Body.SrcPos)
 	}
 	return nil
@@ -216,15 +254,32 @@ func (g *vmCodegen) VisitContinueStmt(n *ast.ContinueStmt) error {
 }
 
 func (g *vmCodegen) VisitAssignStmt(n *ast.AssignStmt) error {
-	if err := n.Value.Accept(g); err != nil {
-		return err
+	switch target := n.Target.(type) {
+	case *ast.IdentExpr:
+		if err := n.Value.Accept(g); err != nil {
+			return err
+		}
+		if target.IsGlobal {
+			g.emit(vm.OpStoreGlobal, int64(target.Slot), n.SrcPos)
+		} else {
+			g.emit(vm.OpStoreLocal, int64(target.Slot), n.SrcPos)
+		}
+		return nil
+	case *ast.IndexExpr:
+		if err := target.Target.Accept(g); err != nil {
+			return err
+		}
+		if err := target.Index.Accept(g); err != nil {
+			return err
+		}
+		if err := n.Value.Accept(g); err != nil {
+			return err
+		}
+		g.emit(vm.OpIndexSet, 0, n.SrcPos)
+		return nil
+	default:
+		return errInvalidAssign
 	}
-	if n.IsGlobal {
-		g.emit(vm.OpStoreGlobal, int64(n.Slot), n.SrcPos)
-	} else {
-		g.emit(vm.OpStoreLocal, int64(n.Slot), n.SrcPos)
-	}
-	return nil
 }
 
 func (g *vmCodegen) VisitReturnStmt(n *ast.ReturnStmt) error {
@@ -243,7 +298,7 @@ func (g *vmCodegen) VisitExprStmt(n *ast.ExprStmt) error {
 	if err := n.Expr.Accept(g); err != nil {
 		return err
 	}
-	if n.Expr.ExprType() != ast.TypeVoid {
+	if !n.Expr.ExprType().IsVoid() {
 		g.emit(vm.OpPop, 0, n.SemiPos)
 	}
 	return nil
@@ -265,6 +320,40 @@ func (g *vmCodegen) VisitBoolLiteral(n *ast.BoolLiteral) error {
 		arg = 1
 	}
 	g.emit(vm.OpPushBool, arg, n.SrcPos)
+	return nil
+}
+
+func (g *vmCodegen) VisitStringLiteral(n *ast.StringLiteral) error {
+	g.emit(vm.OpPushString, int64(g.addString(n.Value)), n.SrcPos)
+	return nil
+}
+
+func (g *vmCodegen) VisitArrayLiteral(n *ast.ArrayLiteral) error {
+	for _, el := range n.Elements {
+		if err := el.Accept(g); err != nil {
+			return err
+		}
+	}
+	g.emit(vm.OpNewArray, int64(len(n.Elements)), n.SrcPos)
+	return nil
+}
+
+func (g *vmCodegen) VisitMakeExpr(n *ast.MakeExpr) error {
+	if err := n.Len.Accept(g); err != nil {
+		return err
+	}
+	g.emit(vm.OpMakeArray, int64(astTypeToVMKind(n.ValType.Elem)), n.SrcPos)
+	return nil
+}
+
+func (g *vmCodegen) VisitIndexExpr(n *ast.IndexExpr) error {
+	if err := n.Target.Accept(g); err != nil {
+		return err
+	}
+	if err := n.Index.Accept(g); err != nil {
+		return err
+	}
+	g.emit(vm.OpIndexGet, 0, n.SrcPos)
 	return nil
 }
 
@@ -365,6 +454,8 @@ func (g *vmCodegen) VisitCallExpr(n *ast.CallExpr) error {
 		g.emit(vm.OpCallReadInt, 0, n.SrcPos)
 	case sema.NameReadFloat:
 		g.emit(vm.OpCallReadFloat, 0, n.SrcPos)
+	case sema.NameReadLine:
+		g.emit(vm.OpCallReadLine, 0, n.SrcPos)
 	case sema.NameAbs:
 		g.emit(vm.OpCallAbs, 0, n.SrcPos)
 	case sema.NameMin:
@@ -375,6 +466,14 @@ func (g *vmCodegen) VisitCallExpr(n *ast.CallExpr) error {
 		g.emit(vm.OpCallToFloat, 0, n.SrcPos)
 	case sema.NameToInt:
 		g.emit(vm.OpCallToInt, 0, n.SrcPos)
+	case sema.NameToString:
+		g.emit(vm.OpCallToString, 0, n.SrcPos)
+	case sema.NameLen:
+		g.emit(vm.OpCallLen, 0, n.SrcPos)
+	case sema.NameSubstr:
+		g.emit(vm.OpCallSubstr, 0, n.SrcPos)
+	case sema.NameAppend:
+		g.emit(vm.OpCallAppend, 0, n.SrcPos)
 	}
 	return nil
 }

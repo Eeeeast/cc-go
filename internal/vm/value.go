@@ -14,6 +14,8 @@ const (
 	KindInt ValueKind = iota
 	KindFloat
 	KindBool
+	KindString
+	KindArray
 )
 
 type Value struct {
@@ -21,11 +23,33 @@ type Value struct {
 	Int   int64
 	Float float64
 	Bool  bool
+	Str   string
+	Arr   *[]Value
 }
 
 func IntVal(v int64) Value     { return Value{Kind: KindInt, Int: v} }
 func FloatVal(v float64) Value { return Value{Kind: KindFloat, Float: v} }
 func BoolVal(v bool) Value     { return Value{Kind: KindBool, Bool: v} }
+func StringVal(v string) Value { return Value{Kind: KindString, Str: v} }
+func ArrayVal(elems []Value) Value {
+	s := elems
+	return Value{Kind: KindArray, Arr: &s}
+}
+
+func DefaultValue(kind ValueKind) Value {
+	switch kind {
+	case KindFloat:
+		return FloatVal(0.0)
+	case KindBool:
+		return BoolVal(false)
+	case KindString:
+		return StringVal("")
+	case KindArray:
+		return ArrayVal(make([]Value, 0))
+	default:
+		return IntVal(0)
+	}
+}
 
 type TypeOps struct {
 	Add    func(a, b Value, pos lex.SrcPos) (Value, error)
@@ -156,6 +180,49 @@ var typeVTable = [...]TypeOps{
 		Max:    unsupportedBinary("max", "bool"),
 		Format: func(a Value) string { return strconv.FormatBool(a.Bool) },
 	},
+
+	KindString: {
+		Add:    func(a, b Value, _ lex.SrcPos) (Value, error) { return StringVal(a.Str + b.Str), nil },
+		Sub:    unsupportedBinary("-", "string"),
+		Mul:    unsupportedBinary("*", "string"),
+		Div:    unsupportedBinary("/", "string"),
+		Mod:    unsupportedBinary("%", "string"),
+		Neg:    unsupportedUnary("-", "string"),
+		Not:    unsupportedUnary("!", "string"),
+		Eq:     func(a, b Value, _ lex.SrcPos) (Value, error) { return BoolVal(a.Str == b.Str), nil },
+		Neq:    func(a, b Value, _ lex.SrcPos) (Value, error) { return BoolVal(a.Str != b.Str), nil },
+		Lt:     func(a, b Value, _ lex.SrcPos) (Value, error) { return BoolVal(a.Str < b.Str), nil },
+		Lte:    func(a, b Value, _ lex.SrcPos) (Value, error) { return BoolVal(a.Str <= b.Str), nil },
+		Gt:     func(a, b Value, _ lex.SrcPos) (Value, error) { return BoolVal(a.Str > b.Str), nil },
+		Gte:    func(a, b Value, _ lex.SrcPos) (Value, error) { return BoolVal(a.Str >= b.Str), nil },
+		Abs:    unsupportedUnary("abs", "string"),
+		Min:    unsupportedBinary("min", "string"),
+		Max:    unsupportedBinary("max", "string"),
+		Format: func(a Value) string { return a.Str },
+	},
+
+	KindArray: {
+		Add: unsupportedBinary("+", "array"),
+		Sub: unsupportedBinary("-", "array"),
+		Mul: unsupportedBinary("*", "array"),
+		Div: unsupportedBinary("/", "array"),
+		Mod: unsupportedBinary("%", "array"),
+		Neg: unsupportedUnary("-", "array"),
+		Not: unsupportedUnary("!", "array"),
+		Eq:  unsupportedBinary("==", "array"),
+		Neq: unsupportedBinary("!=", "array"),
+		Lt:  unsupportedBinary("<", "array"),
+		Lte: unsupportedBinary("<=", "array"),
+		Gt:  unsupportedBinary(">", "array"),
+		Gte: unsupportedBinary(">=", "array"),
+		Abs: unsupportedUnary("abs", "array"),
+		Min: unsupportedBinary("min", "array"),
+		Max: unsupportedBinary("max", "array"),
+	},
+}
+
+func init() {
+	typeVTable[KindArray].Format = formatArray
 }
 
 func (v Value) Ops() *TypeOps {
@@ -179,6 +246,22 @@ func formatFloat(a Value) string {
 		s += ".0"
 	}
 	return s
+}
+
+func formatArray(a Value) string {
+	if a.Arr == nil || len(*a.Arr) == 0 {
+		return "[]"
+	}
+	var sb strings.Builder
+	sb.WriteByte('[')
+	for i, elem := range *a.Arr {
+		if i > 0 {
+			sb.WriteByte(' ')
+		}
+		sb.WriteString(elem.Ops().Format(elem))
+	}
+	sb.WriteByte(']')
+	return sb.String()
 }
 
 func unsupportedUnary(op, kind string) func(Value, lex.SrcPos) (Value, error) {

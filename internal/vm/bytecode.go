@@ -8,6 +8,7 @@ const (
 	OpPushInt OpCode = iota
 	OpPushFloat
 	OpPushBool
+	OpPushString
 	OpDup
 	OpPop
 	OpAdd
@@ -30,6 +31,10 @@ const (
 	OpStoreGlobal
 	OpLoadLocal
 	OpStoreLocal
+	OpMakeArray
+	OpNewArray
+	OpIndexGet
+	OpIndexSet
 	OpCall
 	OpReturn
 	OpReturnVal
@@ -37,11 +42,16 @@ const (
 	OpCallPrintln
 	OpCallReadInt
 	OpCallReadFloat
+	OpCallReadLine
 	OpCallAbs
 	OpCallMin
 	OpCallMax
 	OpCallToFloat
 	OpCallToInt
+	OpCallToString
+	OpCallLen
+	OpCallSubstr
+	OpCallAppend
 )
 
 type Instruction struct {
@@ -60,5 +70,6 @@ type FuncInfo struct {
 type Program struct {
 	Code       []Instruction
 	Functions  []FuncInfo
+	Strings    []string
 	NumGlobals int
 }

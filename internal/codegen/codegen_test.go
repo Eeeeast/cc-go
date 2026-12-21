@@ -217,6 +217,15 @@ func TestGenerateVoidNoExplicitReturn(t *testing.T) {
 	}, opcodes(prog.Code))
 }
 
+func TestGenerateParenVoidCall(t *testing.T) {
+	prog := gen(t, "func f() { fmt.Println(1); } func main() { (f()); (fmt.Println(2)); }")
+	require.Equal(t, []vm.OpCode{
+		vm.OpCall, vm.OpHalt,
+		vm.OpPushInt, vm.OpCallPrintln, vm.OpReturn,
+		vm.OpCall, vm.OpPushInt, vm.OpCallPrintln, vm.OpReturn,
+	}, opcodes(prog.Code))
+}
+
 func TestGenerateBuiltins(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -342,4 +351,25 @@ func TestGenerateToFloatToInt(t *testing.T) {
 	ops := opcodes(prog.Code)
 	require.Contains(t, ops, vm.OpCallToInt)
 	require.Contains(t, ops, vm.OpCallToFloat)
+}
+
+func TestGenerateStrings(t *testing.T) {
+	prog := gen(t, `func main() { var s string = "hi" + "!"; fmt.Println(len(s)); fmt.Println(substr(s, 0, 2)); fmt.Println(toString(42)); }`)
+	ops := opcodes(prog.Code)
+	require.Contains(t, ops, vm.OpPushString)
+	require.Contains(t, ops, vm.OpCallLen)
+	require.Contains(t, ops, vm.OpCallSubstr)
+	require.Contains(t, ops, vm.OpCallToString)
+	require.Contains(t, prog.Strings, "hi")
+	require.Contains(t, prog.Strings, "!")
+}
+
+func TestGenerateArrays(t *testing.T) {
+	prog := gen(t, `type Ints []int; func main() { var a Ints = Ints{1, 2}; var b []int = make([]int, 3); b[0] = a[1]; b = append(b, 9); }`)
+	ops := opcodes(prog.Code)
+	require.Contains(t, ops, vm.OpNewArray)
+	require.Contains(t, ops, vm.OpMakeArray)
+	require.Contains(t, ops, vm.OpIndexGet)
+	require.Contains(t, ops, vm.OpIndexSet)
+	require.Contains(t, ops, vm.OpCallAppend)
 }

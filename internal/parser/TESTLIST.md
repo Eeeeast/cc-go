@@ -3,7 +3,8 @@
 ## Правила грамматики
 
 - [x] `program`: пустой, одна функция, несколько деклараций
-- [x] `top_level_decl`: `var` и `func`
+- [x] `top_level_decl`: `var`, `type` и `func`
+- [x] `type_decl`: объявление пользовательского типа (`type Ints []int;`)
 - [x] `global_var_decl`: с инициализатором и без
 - [x] `global_initializer`: литерал, арифметика, унарный минус, скобки
 - [x] `global_additive_expression`: `+`, `-`, левая ассоциативность
@@ -13,18 +14,20 @@
 - [x] `func_decl`: без параметров, с параметрами, с возвращаемым типом
 - [x] `param_list`: один, несколько, пустой
 - [x] `param`: имя и тип
-- [x] `type`: `int`
+- [x] `type`: `int`, `float`, `bool`, `string`, `[]T`, `[][]T`, пользовательский тип
 - [x] `block`: пустой, с инструкциями, вложенный
-- [x] `statement`: `var`, `return`, `block`, `assign`, `expr`
+- [x] `statement`: `var`, `if`, `for`, `return`, `block`, `assign`, `expr`
 - [x] `local_var_decl`: с инициализатором и без
+- [x] `if_statement`: идентификатор в условии (`if ok { ... }`) не путается с литералом массива
 - [x] `return_statement`: с выражением и без
-- [x] `assignment_statement`: `x = expr;`, `x = call();`
+- [x] `assignment_statement`: `x = expr;`, `x = call();`, `m[0][1] = expr;`
 - [x] `expression_statement`: выражение + `;`
 - [x] `expression` через `additive_expression`
 - [x] `additive_expression`: `+`, `-`, левая ассоциативность
 - [x] `multiplicative_expression`: `*`, `/`, `%`, приоритет
 - [x] `unary_expression`: унарный минус
-- [x] `primary_expression`: литерал, идентификатор, вызов, скобки
+- [x] `postfix_expression`: индексация и многомерная индексация (`m[0][1]`)
+- [x] `primary_expression`: числовой и строковый литерал (с unescape), идентификатор, вызов, литерал массива (`[]int{}`, `Ints{1, 2}`), `make([][]int, 2)`, скобки
 - [x] `call_suffix`: без префикса, с `fmt.`, без аргументов, с аргументами
 - [x] `argument_list`: один, несколько, вложенные вызовы
 
@@ -43,7 +46,7 @@
 - [x] Глобальная переменная без типа
 - [x] Параметр без имени
 - [x] Параметр без типа
-- [x] Неверный тип (не `int`)
+- [x] Неверный тип (не идентификатор)
 - [x] Незакрытая скобка в выражении
 - [x] Пустые скобки `()`
 - [x] Оператор без правого операнда
