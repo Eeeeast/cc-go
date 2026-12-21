@@ -127,7 +127,8 @@ func Analyze(prog *ast.Program) (*Result, error) {
 	}
 
 	for _, pass := range passes {
-		if err := prog.Accept(pass); err != nil {
+		err := prog.Accept(pass)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -151,7 +152,8 @@ func newDeclarationsPass(ctx *semaContext) *declarationsPass {
 func (p *declarationsPass) VisitProgram(n *ast.Program) error {
 	for _, decl := range n.Decls {
 		if td, ok := decl.(*ast.TypeDecl); ok {
-			if err := p.registerTypeDecl(td); err != nil {
+			err := p.registerTypeDecl(td)
+			if err != nil {
 				return err
 			}
 		}
@@ -160,7 +162,8 @@ func (p *declarationsPass) VisitProgram(n *ast.Program) error {
 	visiting := make(map[string]bool)
 	for _, decl := range n.Decls {
 		if td, ok := decl.(*ast.TypeDecl); ok {
-			if _, err := p.resolveNamedType(td.Name, td.SrcPos, visiting); err != nil {
+			_, err := p.resolveNamedType(td.Name, td.SrcPos, visiting)
+			if err != nil {
 				return err
 			}
 		}
@@ -169,11 +172,13 @@ func (p *declarationsPass) VisitProgram(n *ast.Program) error {
 	for _, decl := range n.Decls {
 		switch d := decl.(type) {
 		case *ast.VarDecl:
-			if err := p.registerGlobalVar(d); err != nil {
+			err := p.registerGlobalVar(d)
+			if err != nil {
 				return err
 			}
 		case *ast.FuncDecl:
-			if err := p.registerFuncDecl(d); err != nil {
+			err := p.registerFuncDecl(d)
+			if err != nil {
 				return err
 			}
 		}
@@ -353,6 +358,9 @@ func (p *nameResolutionPass) VisitFuncDecl(n *ast.FuncDecl) error {
 		if reservedNames[param.Name] {
 			return newSemanticError(param.SrcPos, "cannot declare parameter with reserved name %q", param.Name)
 		}
+		if _, exists := p.ctx.typeDecls[param.Name]; exists {
+			return newSemanticError(param.SrcPos, "parameter name %q conflicts with type", param.Name)
+		}
 		if _, exists := root[param.Name]; exists {
 			return newSemanticError(param.SrcPos, "duplicate parameter %q", param.Name)
 		}
@@ -362,7 +370,8 @@ func (p *nameResolutionPass) VisitFuncDecl(n *ast.FuncDecl) error {
 	}
 
 	for _, stmt := range n.Body.Stmts {
-		if err := p.visit(stmt); err != nil {
+		err := p.visit(stmt)
+		if err != nil {
 			return err
 		}
 	}
@@ -389,7 +398,11 @@ func (p *nameResolutionPass) VisitVarDecl(n *ast.VarDecl) error {
 	if reservedNames[n.Name] {
 		return newSemanticError(n.SrcPos, "cannot declare variable with reserved name %q", n.Name)
 	}
-	if err := p.visit(n.Init); err != nil {
+	if _, exists := p.ctx.typeDecls[n.Name]; exists {
+		return newSemanticError(n.SrcPos, "variable name %q conflicts with type", n.Name)
+	}
+	err := p.visit(n.Init)
+	if err != nil {
 		return err
 	}
 	cur := p.scopes[len(p.scopes)-1]
@@ -425,7 +438,8 @@ func (p *nameResolutionPass) VisitCallExpr(n *ast.CallExpr) error {
 		return newSemanticError(n.SrcPos, "explicit call to 'main' is forbidden")
 	}
 	for _, arg := range n.Args {
-		if err := p.visit(arg); err != nil {
+		err := p.visit(arg)
+		if err != nil {
 			return err
 		}
 	}
@@ -470,7 +484,8 @@ func (p *typeCheckPass) VisitVarDecl(n *ast.VarDecl) error {
 	if n.Init == nil {
 		return nil
 	}
-	if err := p.visit(n.Init); err != nil {
+	err := p.visit(n.Init)
+	if err != nil {
 		return err
 	}
 	if !n.Init.ExprType().Equal(n.ValType) {
@@ -480,10 +495,12 @@ func (p *typeCheckPass) VisitVarDecl(n *ast.VarDecl) error {
 }
 
 func (p *typeCheckPass) VisitAssignStmt(n *ast.AssignStmt) error {
-	if err := p.visit(n.Target); err != nil {
+	err := p.visit(n.Target)
+	if err != nil {
 		return err
 	}
-	if err := p.visit(n.Value); err != nil {
+	err = p.visit(n.Value)
+	if err != nil {
 		return err
 	}
 	if !n.Value.ExprType().Equal(n.Target.ExprType()) {
@@ -496,31 +513,36 @@ func (p *typeCheckPass) VisitAssignStmt(n *ast.AssignStmt) error {
 }
 
 func (p *typeCheckPass) VisitIfStmt(n *ast.IfStmt) error {
-	if err := p.visit(n.Cond); err != nil {
+	err := p.visit(n.Cond)
+	if err != nil {
 		return err
 	}
 	if n.Cond.ExprType().Kind != ast.TypeBool {
 		return newSemanticError(n.Cond.Pos(), "if condition must have type bool, got %s", n.Cond.ExprType())
 	}
-	if err := p.visit(n.Then); err != nil {
+	err = p.visit(n.Then)
+	if err != nil {
 		return err
 	}
 	return p.visit(n.Else)
 }
 
 func (p *typeCheckPass) VisitForStmt(n *ast.ForStmt) error {
-	if err := p.visit(n.Init); err != nil {
+	err := p.visit(n.Init)
+	if err != nil {
 		return err
 	}
 	if n.Cond != nil {
-		if err := p.visit(n.Cond); err != nil {
+		err := p.visit(n.Cond)
+		if err != nil {
 			return err
 		}
 		if n.Cond.ExprType().Kind != ast.TypeBool {
 			return newSemanticError(n.Cond.Pos(), "for condition must have type bool, got %s", n.Cond.ExprType())
 		}
 	}
-	if err := p.visit(n.Post); err != nil {
+	err = p.visit(n.Post)
+	if err != nil {
 		return err
 	}
 	return p.visit(n.Body)
@@ -536,7 +558,8 @@ func (p *typeCheckPass) VisitReturnStmt(n *ast.ReturnStmt) error {
 	if n.Value == nil {
 		return newSemanticError(n.SrcPos, "function %q must return a %s value", p.curFunc.Name, p.curFunc.RetType)
 	}
-	if err := p.visit(n.Value); err != nil {
+	err := p.visit(n.Value)
+	if err != nil {
 		return err
 	}
 	if !n.Value.ExprType().Equal(p.curFunc.RetType) {
@@ -574,7 +597,8 @@ func (p *typeCheckPass) VisitArrayLiteral(n *ast.ArrayLiteral) error {
 		return newSemanticError(n.SrcPos, "array literal requires array type, got %s", t)
 	}
 	for _, el := range n.Elements {
-		if err := p.visit(el); err != nil {
+		err := p.visit(el)
+		if err != nil {
 			return err
 		}
 		if !el.ExprType().Equal(t.Elem) {
@@ -593,7 +617,8 @@ func (p *typeCheckPass) VisitMakeExpr(n *ast.MakeExpr) error {
 	if t.Kind != ast.TypeArray {
 		return newSemanticError(n.SrcPos, "make requires array type, got %s", t)
 	}
-	if err := p.visit(n.Len); err != nil {
+	err = p.visit(n.Len)
+	if err != nil {
 		return err
 	}
 	if n.Len.ExprType().Kind != ast.TypeInt {
@@ -604,10 +629,12 @@ func (p *typeCheckPass) VisitMakeExpr(n *ast.MakeExpr) error {
 }
 
 func (p *typeCheckPass) VisitIndexExpr(n *ast.IndexExpr) error {
-	if err := p.visit(n.Target); err != nil {
+	err := p.visit(n.Target)
+	if err != nil {
 		return err
 	}
-	if err := p.visit(n.Index); err != nil {
+	err = p.visit(n.Index)
+	if err != nil {
 		return err
 	}
 	tt := n.Target.ExprType()
@@ -622,7 +649,8 @@ func (p *typeCheckPass) VisitIndexExpr(n *ast.IndexExpr) error {
 }
 
 func (p *typeCheckPass) VisitUnaryExpr(n *ast.UnaryExpr) error {
-	if err := p.visit(n.Operand); err != nil {
+	err := p.visit(n.Operand)
+	if err != nil {
 		return err
 	}
 	ot := n.Operand.ExprType()
@@ -644,10 +672,12 @@ func (p *typeCheckPass) VisitUnaryExpr(n *ast.UnaryExpr) error {
 }
 
 func (p *typeCheckPass) VisitBinaryExpr(n *ast.BinaryExpr) error {
-	if err := p.visit(n.Left); err != nil {
+	err := p.visit(n.Left)
+	if err != nil {
 		return err
 	}
-	if err := p.visit(n.Right); err != nil {
+	err = p.visit(n.Right)
+	if err != nil {
 		return err
 	}
 	lt, rt := n.Left.ExprType(), n.Right.ExprType()
@@ -705,7 +735,8 @@ func (p *typeCheckPass) VisitBinaryExpr(n *ast.BinaryExpr) error {
 
 func (p *typeCheckPass) VisitCallExpr(n *ast.CallExpr) error {
 	for _, arg := range n.Args {
-		if err := p.visit(arg); err != nil {
+		err := p.visit(arg)
+		if err != nil {
 			return err
 		}
 	}
@@ -899,7 +930,8 @@ func newControlFlowPass() *controlFlowPass {
 
 func (p *controlFlowPass) VisitFuncDecl(n *ast.FuncDecl) error {
 	p.loopDepth = 0
-	if err := p.visit(n.Body); err != nil {
+	err := p.visit(n.Body)
+	if err != nil {
 		return err
 	}
 	if !n.RetType.IsVoid() && !stmtAlwaysReturns(n.Body) {
@@ -909,17 +941,20 @@ func (p *controlFlowPass) VisitFuncDecl(n *ast.FuncDecl) error {
 }
 
 func (p *controlFlowPass) VisitForStmt(n *ast.ForStmt) error {
-	if err := p.visit(n.Init); err != nil {
+	err := p.visit(n.Init)
+	if err != nil {
 		return err
 	}
-	if err := p.visit(n.Cond); err != nil {
+	err = p.visit(n.Cond)
+	if err != nil {
 		return err
 	}
-	if err := p.visit(n.Post); err != nil {
+	err = p.visit(n.Post)
+	if err != nil {
 		return err
 	}
 	p.loopDepth++
-	err := p.visit(n.Body)
+	err = p.visit(n.Body)
 	p.loopDepth--
 	return err
 }

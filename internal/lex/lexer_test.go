@@ -44,7 +44,6 @@ func TestLexer(t *testing.T) {
 		{"for", []Token{tok(TokenKwFor, "for", 1, 1)}},
 		{"else", []Token{tok(TokenKwElse, "else", 1, 1)}},
 		{"func", []Token{tok(TokenKwFunc, "func", 1, 1)}},
-		{"struct", []Token{tok(TokenKwStruct, "struct", 1, 1)}},
 		{"return", []Token{tok(TokenKwReturn, "return", 1, 1)}},
 		{"type", []Token{tok(TokenKwType, "type", 1, 1)}},
 		{"var", []Token{tok(TokenKwVar, "var", 1, 1)}},
@@ -150,7 +149,6 @@ func TestLexer(t *testing.T) {
 
 		// присваивание
 		{"=", []Token{tok(TokenAssign, "=", 1, 1)}},
-		{":=", []Token{tok(TokenColonEq, ":=", 1, 1)}},
 
 		// пунктуация
 		{"( ) { } [ ] ; , .", []Token{
@@ -170,10 +168,8 @@ func TestLexer(t *testing.T) {
 		{"/* comment */ x", []Token{tok(TokenIdent, "x", 1, 15)}},
 		{"/* こんにちは */ x", []Token{tok(TokenIdent, "x", 1, 13)}},
 		{"/* a */ /* b */ x", []Token{tok(TokenIdent, "x", 1, 17)}},
-		{"// comment\nx", []Token{tok(TokenIdent, "x", 2, 1)}},
 		{"// comment\rx", []Token{tok(TokenIdent, "x", 1, 12)}},
 		{"// comment\r\nx", []Token{tok(TokenIdent, "x", 2, 1)}},
-		{"/* comment */ x", []Token{tok(TokenIdent, "x", 1, 15)}},
 
 		// разбиение двойных символов
 		{"++", []Token{tok(TokenPlus, "+", 1, 1), tok(TokenPlus, "+", 1, 2)}},

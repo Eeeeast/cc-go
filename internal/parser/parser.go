@@ -55,7 +55,8 @@ func (p *Parser) expect(tt lex.TokenType) (lex.Token, error) {
 		return lex.Token{}, p.syntaxError(p.curr.Pos, "expected %s, got %s", tokenTypeName(tt), formatToken(p.curr))
 	}
 	tok := p.curr
-	if err := p.advance(); err != nil {
+	err := p.advance()
+	if err != nil {
 		return lex.Token{}, err
 	}
 	return tok, nil
@@ -76,7 +77,8 @@ func (p *Parser) ParseProgram() (*ast.Program, error) {
 		}
 		decls = append(decls, decl)
 	}
-	if _, err := p.expect(lex.TokenEOF); err != nil {
+	_, err := p.expect(lex.TokenEOF)
+	if err != nil {
 		return nil, err
 	}
 	return &ast.Program{Decls: decls, SrcPos: startPos}, nil
@@ -110,7 +112,8 @@ func (p *Parser) parseTypeDecl() (*ast.TypeDecl, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := p.expect(lex.TokenSemicolon); err != nil {
+	_, err = p.expect(lex.TokenSemicolon)
+	if err != nil {
 		return nil, err
 	}
 	return &ast.TypeDecl{
@@ -136,7 +139,8 @@ func (p *Parser) parseGlobalVarDecl() (*ast.VarDecl, error) {
 	}
 	var initExpr ast.Expr
 	if p.curr.Type == lex.TokenAssign {
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		p.inGlobalInit = true
@@ -146,7 +150,8 @@ func (p *Parser) parseGlobalVarDecl() (*ast.VarDecl, error) {
 			return nil, err
 		}
 	}
-	if _, err := p.expect(lex.TokenSemicolon); err != nil {
+	_, err = p.expect(lex.TokenSemicolon)
+	if err != nil {
 		return nil, err
 	}
 	return &ast.VarDecl{
@@ -167,7 +172,8 @@ func (p *Parser) parseFuncDecl() (*ast.FuncDecl, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := p.expect(lex.TokenLParen); err != nil {
+	_, err = p.expect(lex.TokenLParen)
+	if err != nil {
 		return nil, err
 	}
 	var params []ast.Param
@@ -177,7 +183,8 @@ func (p *Parser) parseFuncDecl() (*ast.FuncDecl, error) {
 			return nil, err
 		}
 	}
-	if _, err := p.expect(lex.TokenRParen); err != nil {
+	_, err = p.expect(lex.TokenRParen)
+	if err != nil {
 		return nil, err
 	}
 	var retType *ast.TypeRef
@@ -208,7 +215,8 @@ func (p *Parser) parseParamList() ([]ast.Param, error) {
 	}
 	params := []ast.Param{first}
 	for p.curr.Type == lex.TokenComma {
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		param, err := p.parseParam()
@@ -237,10 +245,12 @@ func (p *Parser) parseParam() (ast.Param, error) {
 func (p *Parser) parseType() (*ast.TypeRef, error) {
 	if p.curr.Type == lex.TokenLBracket {
 		lbrTok := p.curr
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
-		if _, err := p.expect(lex.TokenRBracket); err != nil {
+		_, err = p.expect(lex.TokenRBracket)
+		if err != nil {
 			return nil, err
 		}
 		elem, err := p.parseType()
@@ -270,7 +280,8 @@ func (p *Parser) parseBlock() (*ast.BlockStmt, error) {
 		}
 		stmts = append(stmts, stmt)
 	}
-	if _, err := p.expect(lex.TokenRBrace); err != nil {
+	_, err = p.expect(lex.TokenRBrace)
+	if err != nil {
 		return nil, err
 	}
 	return &ast.BlockStmt{Stmts: stmts, SrcPos: lbraceTok.Pos}, nil
@@ -299,11 +310,15 @@ func (p *Parser) parseStatement() (ast.Stmt, error) {
 }
 
 func isAssignable(expr ast.Expr) bool {
-	switch expr.(type) {
-	case *ast.IdentExpr, *ast.IndexExpr:
-		return true
-	default:
-		return false
+	for {
+		switch e := expr.(type) {
+		case *ast.IdentExpr:
+			return true
+		case *ast.IndexExpr:
+			expr = e.Target
+		default:
+			return false
+		}
 	}
 }
 
@@ -316,14 +331,16 @@ func (p *Parser) parseAssignOrExprStatement() (ast.Stmt, error) {
 		if !isAssignable(expr) {
 			return nil, p.syntaxError(p.curr.Pos, "invalid assignment target")
 		}
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		val, err := p.parseExpression()
 		if err != nil {
 			return nil, err
 		}
-		if _, err := p.expect(lex.TokenSemicolon); err != nil {
+		_, err = p.expect(lex.TokenSemicolon)
+		if err != nil {
 			return nil, err
 		}
 		return &ast.AssignStmt{Target: expr, Value: val, SrcPos: expr.Pos()}, nil
@@ -341,7 +358,8 @@ func (p *Parser) parseLocalVarDecl() (*ast.VarDecl, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := p.expect(lex.TokenSemicolon); err != nil {
+	_, err = p.expect(lex.TokenSemicolon)
+	if err != nil {
 		return nil, err
 	}
 	return decl, nil
@@ -363,7 +381,8 @@ func (p *Parser) parseLocalVarInit() (*ast.VarDecl, error) {
 	}
 	var initExpr ast.Expr
 	if p.curr.Type == lex.TokenAssign {
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		initExpr, err = p.parseExpression()
@@ -403,7 +422,8 @@ func (p *Parser) parseIfStatement() (*ast.IfStmt, error) {
 	}
 	var elseBranch ast.Stmt
 	if p.curr.Type == lex.TokenKwElse {
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		if p.curr.Type == lex.TokenKwIf {
@@ -460,12 +480,14 @@ func (p *Parser) parseForClause() (ast.Stmt, ast.Expr, ast.Stmt, error) {
 			return nil, nil, nil, err
 		}
 		initStmt = decl
-		if _, err := p.expect(lex.TokenSemicolon); err != nil {
+		_, err = p.expect(lex.TokenSemicolon)
+		if err != nil {
 			return nil, nil, nil, err
 		}
 
 	case lex.TokenSemicolon:
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, nil, nil, err
 		}
 
@@ -478,7 +500,8 @@ func (p *Parser) parseForClause() (ast.Stmt, ast.Expr, ast.Stmt, error) {
 			if !isAssignable(expr) {
 				return nil, nil, nil, p.syntaxError(p.curr.Pos, "invalid assignment target")
 			}
-			if err := p.advance(); err != nil {
+			err := p.advance()
+			if err != nil {
 				return nil, nil, nil, err
 			}
 			val, err := p.parseExpression()
@@ -486,7 +509,8 @@ func (p *Parser) parseForClause() (ast.Stmt, ast.Expr, ast.Stmt, error) {
 				return nil, nil, nil, err
 			}
 			initStmt = &ast.AssignStmt{Target: expr, Value: val, SrcPos: expr.Pos()}
-			if _, err := p.expect(lex.TokenSemicolon); err != nil {
+			_, err = p.expect(lex.TokenSemicolon)
+			if err != nil {
 				return nil, nil, nil, err
 			}
 		} else if p.curr.Type != lex.TokenSemicolon {
@@ -494,7 +518,8 @@ func (p *Parser) parseForClause() (ast.Stmt, ast.Expr, ast.Stmt, error) {
 			return nil, expr, nil, nil
 		} else {
 			semiTok := p.curr
-			if err := p.advance(); err != nil {
+			err := p.advance()
+			if err != nil {
 				return nil, nil, nil, err
 			}
 			initStmt = &ast.ExprStmt{Expr: expr, SrcPos: expr.Pos(), SemiPos: semiTok.Pos}
@@ -509,7 +534,8 @@ func (p *Parser) parseForClause() (ast.Stmt, ast.Expr, ast.Stmt, error) {
 			return nil, nil, nil, err
 		}
 	}
-	if _, err := p.expect(lex.TokenSemicolon); err != nil {
+	_, err := p.expect(lex.TokenSemicolon)
+	if err != nil {
 		return nil, nil, nil, err
 	}
 
@@ -534,7 +560,8 @@ func (p *Parser) parseForPost() (ast.Stmt, error) {
 		if !isAssignable(expr) {
 			return nil, p.syntaxError(p.curr.Pos, "invalid assignment target")
 		}
-		if err := p.advance(); err != nil {
+		err = p.advance()
+		if err != nil {
 			return nil, err
 		}
 		val, err := p.parseExpression()
@@ -552,7 +579,8 @@ func (p *Parser) parseBreakStatement() (*ast.BreakStmt, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := p.expect(lex.TokenSemicolon); err != nil {
+	_, err = p.expect(lex.TokenSemicolon)
+	if err != nil {
 		return nil, err
 	}
 	return &ast.BreakStmt{SrcPos: tok.Pos}, nil
@@ -564,7 +592,8 @@ func (p *Parser) parseContinueStatement() (*ast.ContinueStmt, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := p.expect(lex.TokenSemicolon); err != nil {
+	_, err = p.expect(lex.TokenSemicolon)
+	if err != nil {
 		return nil, err
 	}
 	return &ast.ContinueStmt{SrcPos: tok.Pos}, nil
@@ -583,7 +612,8 @@ func (p *Parser) parseReturnStatement() (*ast.ReturnStmt, error) {
 			return nil, err
 		}
 	}
-	if _, err := p.expect(lex.TokenSemicolon); err != nil {
+	_, err = p.expect(lex.TokenSemicolon)
+	if err != nil {
 		return nil, err
 	}
 	return &ast.ReturnStmt{Value: val, SrcPos: retTok.Pos}, nil
@@ -602,7 +632,8 @@ func (p *Parser) parseLogicalOrExpression() (ast.Expr, error) {
 	}
 	for p.curr.Type == lex.TokenOr {
 		opTok := p.curr
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		right, err := p.parseLogicalAndExpression()
@@ -622,7 +653,8 @@ func (p *Parser) parseLogicalAndExpression() (ast.Expr, error) {
 	}
 	for p.curr.Type == lex.TokenAnd {
 		opTok := p.curr
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		right, err := p.parseEqualityExpression()
@@ -642,7 +674,8 @@ func (p *Parser) parseEqualityExpression() (ast.Expr, error) {
 	}
 	for p.curr.Type == lex.TokenEq || p.curr.Type == lex.TokenNotEq {
 		opTok := p.curr
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		right, err := p.parseRelationalExpression()
@@ -663,7 +696,8 @@ func (p *Parser) parseRelationalExpression() (ast.Expr, error) {
 	for p.curr.Type == lex.TokenLt || p.curr.Type == lex.TokenLtEq ||
 		p.curr.Type == lex.TokenGt || p.curr.Type == lex.TokenGtEq {
 		opTok := p.curr
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		right, err := p.parseAdditiveExpression()
@@ -683,7 +717,8 @@ func (p *Parser) parseAdditiveExpression() (ast.Expr, error) {
 	}
 	for p.curr.Type == lex.TokenPlus || p.curr.Type == lex.TokenMinus {
 		opTok := p.curr
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		right, err := p.parseMultiplicativeExpression()
@@ -703,7 +738,8 @@ func (p *Parser) parseMultiplicativeExpression() (ast.Expr, error) {
 	}
 	for p.curr.Type == lex.TokenStar || p.curr.Type == lex.TokenSlash || p.curr.Type == lex.TokenPercent {
 		opTok := p.curr
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		right, err := p.parseUnaryExpression()
@@ -719,7 +755,8 @@ func (p *Parser) parseMultiplicativeExpression() (ast.Expr, error) {
 func (p *Parser) parseUnaryExpression() (ast.Expr, error) {
 	if p.curr.Type == lex.TokenMinus || p.curr.Type == lex.TokenNot {
 		opTok := p.curr
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		operand, err := p.parseUnaryExpression()
@@ -739,7 +776,8 @@ func (p *Parser) parsePostfixExpression() (ast.Expr, error) {
 	}
 	for p.curr.Type == lex.TokenLBracket {
 		lbrTok := p.curr
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		prev := p.noBraceLit
@@ -749,7 +787,8 @@ func (p *Parser) parsePostfixExpression() (ast.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := p.expect(lex.TokenRBracket); err != nil {
+		_, err = p.expect(lex.TokenRBracket)
+		if err != nil {
 			return nil, err
 		}
 		expr = &ast.IndexExpr{Target: expr, Index: idxExpr, SrcPos: lbrTok.Pos}
@@ -846,7 +885,8 @@ func (p *Parser) parsePrimaryExpression() (ast.Expr, error) {
 		return &ast.IdentExpr{Name: identTok.Lexeme, SrcPos: identTok.Pos}, nil
 
 	case lex.TokenLParen:
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		prev := p.noBraceLit
@@ -856,7 +896,8 @@ func (p *Parser) parsePrimaryExpression() (ast.Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := p.expect(lex.TokenRParen); err != nil {
+		_, err = p.expect(lex.TokenRParen)
+		if err != nil {
 			return nil, err
 		}
 		return expr, nil
@@ -871,7 +912,8 @@ func (p *Parser) parseMakeExpr() (*ast.MakeExpr, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := p.expect(lex.TokenLParen); err != nil {
+	_, err = p.expect(lex.TokenLParen)
+	if err != nil {
 		return nil, err
 	}
 	prev := p.noBraceLit
@@ -882,21 +924,24 @@ func (p *Parser) parseMakeExpr() (*ast.MakeExpr, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := p.expect(lex.TokenComma); err != nil {
+	_, err = p.expect(lex.TokenComma)
+	if err != nil {
 		return nil, err
 	}
 	lenExpr, err := p.parseExpression()
 	if err != nil {
 		return nil, err
 	}
-	if _, err := p.expect(lex.TokenRParen); err != nil {
+	_, err = p.expect(lex.TokenRParen)
+	if err != nil {
 		return nil, err
 	}
 	return &ast.MakeExpr{Type: typeRef, Len: lenExpr, SrcPos: makeTok.Pos}, nil
 }
 
 func (p *Parser) parseBraceElements() ([]ast.Expr, error) {
-	if _, err := p.expect(lex.TokenLBrace); err != nil {
+	_, err := p.expect(lex.TokenLBrace)
+	if err != nil {
 		return nil, err
 	}
 	prev := p.noBraceLit
@@ -911,7 +956,8 @@ func (p *Parser) parseBraceElements() ([]ast.Expr, error) {
 			return nil, err
 		}
 	}
-	if _, err := p.expect(lex.TokenRBrace); err != nil {
+	_, err = p.expect(lex.TokenRBrace)
+	if err != nil {
 		return nil, err
 	}
 	return elems, nil
@@ -921,7 +967,8 @@ func (p *Parser) parseBraceElements() ([]ast.Expr, error) {
 func (p *Parser) parseCallSuffix(first lex.Token) (*ast.CallExpr, error) {
 	funcName := first.Lexeme
 	if p.curr.Type == lex.TokenDot {
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		second, err := p.expect(lex.TokenIdent)
@@ -930,7 +977,8 @@ func (p *Parser) parseCallSuffix(first lex.Token) (*ast.CallExpr, error) {
 		}
 		funcName += "." + second.Lexeme
 	}
-	if _, err := p.expect(lex.TokenLParen); err != nil {
+	_, err := p.expect(lex.TokenLParen)
+	if err != nil {
 		return nil, err
 	}
 	prev := p.noBraceLit
@@ -945,7 +993,8 @@ func (p *Parser) parseCallSuffix(first lex.Token) (*ast.CallExpr, error) {
 		}
 	}
 	p.noBraceLit = prev
-	if _, err := p.expect(lex.TokenRParen); err != nil {
+	_, err = p.expect(lex.TokenRParen)
+	if err != nil {
 		return nil, err
 	}
 	return &ast.CallExpr{Callee: funcName, Args: args, SrcPos: first.Pos}, nil
@@ -959,7 +1008,8 @@ func (p *Parser) parseArgumentList() ([]ast.Expr, error) {
 	}
 	args := []ast.Expr{first}
 	for p.curr.Type == lex.TokenComma {
-		if err := p.advance(); err != nil {
+		err := p.advance()
+		if err != nil {
 			return nil, err
 		}
 		arg, err := p.parseExpression()

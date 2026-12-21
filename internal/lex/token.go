@@ -23,7 +23,6 @@ const (
 	TokenKwIf
 	TokenKwElse
 	TokenKwFunc
-	TokenKwStruct
 	TokenKwReturn
 	TokenKwTrue
 	TokenKwFalse
@@ -38,7 +37,6 @@ const (
 	TokenSlash   // /
 	TokenPercent // %
 	TokenAssign  // =
-	TokenColonEq // :=
 	TokenEq      // ==
 	TokenNotEq   // !=
 	TokenLt      // <

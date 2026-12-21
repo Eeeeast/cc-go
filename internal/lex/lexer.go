@@ -305,7 +305,8 @@ func (l *Lexer) readNumber(pos SrcPos) (Token, error) {
 	}
 
 	lexeme := l.input[startIdx:l.idx]
-	if _, err := strconv.ParseInt(lexeme, 10, 64); err != nil {
+	_, err := strconv.ParseInt(lexeme, 10, 64)
+	if err != nil {
 		return Token{}, NewParseError(pos, fmt.Sprintf("integer literal out of int64 range: %s", lexeme))
 	}
 	return Token{Type: TokenInt, Lexeme: lexeme, Pos: pos}, nil

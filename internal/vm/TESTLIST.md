@@ -15,6 +15,7 @@
 - [x] `OpAdd`, `OpSub`, `OpMul`, `OpDiv`, `OpMod` для `int`
 - [x] `OpDiv` с округлением к нулю (`-7 / 2 == -3`)
 - [x] `OpMod` со знаком делимого (`-7 % 2 == -1`)
+- [x] `OpMod` для `MinInt64 % -1` возвращает `0`
 - [x] `OpAdd` для `float`
 - [x] `OpNeg` для `int`
 - [x] Переполнение при `OpNeg` (`-MinInt64`)
@@ -24,6 +25,7 @@
 - [x] Деление на ноль (`int` и `float`)
 - [x] Остаток от деления на ноль
 - [x] Переполнение при `OpAdd`, `OpSub`, `OpMul`
+- [x] Переполнение при `OpDiv` (`MinInt64 / -1`)
 - [x] `OpMod` для `float` — `unsupported operator`
 
 ## Логические операции
@@ -46,10 +48,13 @@
 
 ## Преобразования
 
-- [x] `OpCallToFloat` — `int` → `float` и `string` → `float`
-- [x] `OpCallToInt` — `float` → `int` (округление к нулю) и `string` → `int`
+- [x] `OpCallToFloat` — `int` -> `float` и `string` -> `float`
+- [x] `OpCallToInt` — `float` -> `int` (округление к нулю) и `string` -> `int`
 - [x] `OpCallToInt` при переполнении — `integer overflow in toInt`
-- [x] `OpCallToString` — форматирование значения в `string`
+- [x] `OpCallToString` — форматирование `int`, `float` и `bool` в `string`
+- [x] `OpCallToInt` и `OpCallToFloat` при невалидной строке — ошибка
+- [x] `OpCallToFloat` — `int` -> `float` и `string` -> `float` (включая экспоненту, `_` и шестнадцатеричный формат)
+- [x] `OpCallToInt` и `OpCallToFloat` при невалидной строке или переполнении `float` — ошибка
 
 ## Строки
 
@@ -64,6 +69,7 @@
 - [x] `OpMakeArray` при отрицательной длине — ошибка
 - [x] `OpIndexSet` и `OpIndexGet` — запись и чтение элементов
 - [x] `OpIndexGet` при выходе за границы — ошибка
+- [x] `OpIndexSet` при выходе за границы — ошибка
 - [x] `OpCallAppend` создаёт новый массив с добавленным элементом
 - [x] `OpCallLen` для массива и вывод через `OpCallPrintln`
 
@@ -99,8 +105,10 @@
 - [x] `OpCallReadInt` на пустой строке — ошибка
 - [x] `OpCallReadInt` на нечисловой строке — ошибка
 - [x] `OpCallReadInt` при EOF — ошибка
-- [x] `OpCallReadFloat` — корректный ввод, в том числе экспонента
-- [x] `OpCallReadFloat` на `Inf`, `NaN`, пустой строке — ошибка
+- [x] `OpCallReadFloat` — корректный ввод (экспонента, `_`, шестнадцатеричный формат)
+- [x] `OpCallReadFloat` на `Inf`, `NaN`, переполнении, нечисловой и пустой строке — ошибка
+- [x] `OpCallReadLine` — чтение до LF/CRLF/EOF, обрезка завершающего `\r`, сохранение пробелов и табуляций
+- [x] `OpCallReadLine` на пустой строке и при EOF без данных — ошибка при EOF
 
 ## Встроенные функции
 

@@ -366,10 +366,76 @@ func TestReadFloat(t *testing.T) {
 		{"garbage", "abc\n", "", true},
 		{"inf", "Inf\n", "", true},
 		{"nan", "NaN\n", "", true},
+		{"signed exponent", "+2.5E-2\n", "0.025\n", false},
+		{"underscores", "1_000.5\n", "1000.5\n", false},
+		{"hex float", "0x1p2\n", "4.0\n", false},
+		{"overflow", "1e309\n", "", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			code := []Instruction{ins(OpCallReadFloat, 0), ins(OpCallPrintln, 0)}
+			out, err := run(t, code, c.input)
+			if c.err {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, c.want, out)
+		})
+	}
+}
+
+func TestToFloatStringFormatsVM(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+		err  bool
+	}{
+		{"signed exponent", "+2.5E-2", "0.025\n", false},
+		{"underscores", "1_000.5", "1000.5\n", false},
+		{"hex float", "0x1p2", "4.0\n", false},
+		{"overflow", "1e309", "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			prog := &Program{
+				Code: []Instruction{
+					ins(OpPushString, 0),
+					ins(OpCallToFloat, 0),
+					ins(OpCallPrintln, 0),
+				},
+				Strings: []string{c.in},
+			}
+			out, err := runProg(t, prog, "")
+			if c.err {
+				require.ErrorContains(t, err, "toFloat")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, c.want, out)
+		})
+	}
+}
+
+func TestReadLine(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  string
+		err   bool
+	}{
+		{"lf", "hello\n", "hello\n", false},
+		{"crlf", "hello\r\n", "hello\n", false},
+		{"eof without newline", "hello", "hello\n", false},
+		{"trailing cr before eof", "hello\r", "hello\n", false},
+		{"preserves spaces and tabs", "  \thello\t  \n", "  \thello\t  \n", false},
+		{"empty line", "\n", "\n", false},
+		{"eof empty", "", "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			code := []Instruction{ins(OpCallReadLine, 0), ins(OpCallPrintln, 0)}
 			out, err := run(t, code, c.input)
 			if c.err {
 				require.Error(t, err)
@@ -702,4 +768,87 @@ func TestArrayErrorsVM(t *testing.T) {
 		_, err := runProg(t, prog, "")
 		require.ErrorContains(t, err, "negative array length")
 	})
+}
+
+func TestMinInt64DivAndMod(t *testing.T) {
+	t.Run("div overflow", func(t *testing.T) {
+		code := []Instruction{insInt(math.MinInt64), insInt(-1), ins(OpDiv, 0)}
+		_, err := run(t, code, "")
+		require.ErrorContains(t, err, "integer overflow in division")
+	})
+
+	t.Run("mod returns zero", func(t *testing.T) {
+		code := []Instruction{insInt(math.MinInt64), insInt(-1), ins(OpMod, 0), ins(OpCallPrintln, 0)}
+		out, err := run(t, code, "")
+		require.NoError(t, err)
+		require.Equal(t, "0\n", out)
+	})
+}
+
+func TestArrayIndexSetOutOfBoundsVM(t *testing.T) {
+	prog := &Program{
+		Code: []Instruction{
+			insInt(2),
+			ins(OpMakeArray, int64(KindInt)),
+			insInt(2),
+			insInt(42),
+			ins(OpIndexSet, 0),
+		},
+	}
+	_, err := runProg(t, prog, "")
+	require.ErrorContains(t, err, "out of bounds")
+}
+
+func TestToStringBoolAndConversionErrorsVM(t *testing.T) {
+	t.Run("toString bool", func(t *testing.T) {
+		code := []Instruction{
+			insBool(true), ins(OpCallToString, 0), ins(OpCallPrintln, 0),
+			insBool(false), ins(OpCallToString, 0), ins(OpCallPrintln, 0),
+		}
+		out, err := run(t, code, "")
+		require.NoError(t, err)
+		require.Equal(t, "true\nfalse\n", out)
+	})
+
+	t.Run("toInt invalid string", func(t *testing.T) {
+		prog := &Program{
+			Code:    []Instruction{ins(OpPushString, 0), ins(OpCallToInt, 0)},
+			Strings: []string{"abc"},
+		}
+		_, err := runProg(t, prog, "")
+		require.ErrorContains(t, err, "toInt")
+	})
+
+	t.Run("toFloat invalid string", func(t *testing.T) {
+		prog := &Program{
+			Code:    []Instruction{ins(OpPushString, 0), ins(OpCallToFloat, 0)},
+			Strings: []string{"NaN"},
+		}
+		_, err := runProg(t, prog, "")
+		require.ErrorContains(t, err, "toFloat")
+	})
+}
+
+func TestStoreAndLoadLocal(t *testing.T) {
+	prog := &Program{
+		Code: []Instruction{
+			ins(OpCall, 0),
+			ins(OpCallPrintln, 0),
+			ins(OpHalt, 0),
+			insInt(10),
+			ins(OpStoreLocal, 0),
+			ins(OpLoadLocal, 0),
+			insInt(5),
+			ins(OpAdd, 0),
+			ins(OpStoreLocal, 0),
+			ins(OpLoadLocal, 0),
+			ins(OpReturnVal, 0),
+		},
+		Functions: []FuncInfo{
+			{Name: "f", Addr: 3, Arity: 0, NumLocals: 1},
+		},
+	}
+	out, err := runProg(t, prog, "")
+	require.NoError(t, err)
+	require.Equal(t, "15\n", out)
 }

@@ -18,14 +18,23 @@ const maxCallDepth = 10000
 type RuntimeError struct {
 	Pos lex.SrcPos
 	Msg string
+	Err error
 }
 
 func (e *RuntimeError) Error() string {
 	return e.Pos.FormatError(e.Msg)
 }
 
+func (e *RuntimeError) Unwrap() error {
+	return e.Err
+}
+
 func newRuntimeError(pos lex.SrcPos, format string, args ...any) error {
 	return &RuntimeError{Pos: pos, Msg: fmt.Sprintf(format, args...)}
+}
+
+func wrapRuntimeError(pos lex.SrcPos, cause error, format string, args ...any) error {
+	return &RuntimeError{Pos: pos, Msg: fmt.Sprintf(format, args...), Err: cause}
 }
 
 type callFrame struct {
@@ -391,8 +400,9 @@ func (v *VM) opCallPrintln(_ *Program, ins Instruction) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if _, err := fmt.Fprintln(v.out, x.Ops().Format(x)); err != nil {
-		return false, newRuntimeError(ins.Pos, "output error: %v", err)
+	_, err = fmt.Fprintln(v.out, x.Ops().Format(x))
+	if err != nil {
+		return false, wrapRuntimeError(ins.Pos, err, "output error: %v", err)
 	}
 	return false, nil
 }
@@ -610,7 +620,7 @@ func (v *VM) popVariadicFold(argc int, pos lex.SrcPos, fn func(ops *TypeOps, a, 
 func (v *VM) readRawLine(pos lex.SrcPos) (string, error) {
 	line, err := v.in.ReadString('\n')
 	if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
-		return "", newRuntimeError(pos, "input error: %v", err)
+		return "", wrapRuntimeError(pos, err, "input error: %v", err)
 	}
 	line = strings.TrimPrefix(line, "\ufeff")
 	line = strings.TrimSuffix(line, "\n")
@@ -633,7 +643,7 @@ func parseInt64String(s string, pos lex.SrcPos, ctx string) (int64, error) {
 	}
 	n, err := strconv.ParseInt(trimmed, 10, 64)
 	if err != nil {
-		return 0, newRuntimeError(pos, "%s: invalid 64-bit integer %q", ctx, trimmed)
+		return 0, wrapRuntimeError(pos, err, "%s: invalid 64-bit integer %q", ctx, trimmed)
 	}
 	return n, nil
 }
@@ -645,7 +655,7 @@ func parseFiniteFloat(s string, pos lex.SrcPos, ctx string) (float64, error) {
 	}
 	f, err := strconv.ParseFloat(trimmed, 64)
 	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0, newRuntimeError(pos, "%s: invalid finite float64 %q", ctx, trimmed)
+		return 0, wrapRuntimeError(pos, err, "%s: invalid finite float64 %q", ctx, trimmed)
 	}
 	return f, nil
 }

@@ -344,6 +344,8 @@ func TestParseErrors(t *testing.T) {
 		{"empty parens", "func main() { (); }"},
 		{"binary no right operand", "func main() { 1 + ; }"},
 		{"unclosed call", "func main() { abs(1; }"},
+		{"assign to call index", "func main() { f()[0] = 1; }"},
+		{"assign to array literal index", "func main() { []int{1, 2}[0] = 3; }"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

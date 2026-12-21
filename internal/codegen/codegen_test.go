@@ -362,6 +362,7 @@ func TestGenerateStrings(t *testing.T) {
 	require.Contains(t, ops, vm.OpCallToString)
 	require.Contains(t, prog.Strings, "hi")
 	require.Contains(t, prog.Strings, "!")
+	require.Contains(t, ops, vm.OpAdd)
 }
 
 func TestGenerateArrays(t *testing.T) {
@@ -372,4 +373,13 @@ func TestGenerateArrays(t *testing.T) {
 	require.Contains(t, ops, vm.OpIndexGet)
 	require.Contains(t, ops, vm.OpIndexSet)
 	require.Contains(t, ops, vm.OpCallAppend)
+}
+
+func TestGenerateAssociativity(t *testing.T) {
+	prog := gen(t, "func main() { 1 - 2 - 3; }")
+	require.Equal(t, []vm.OpCode{
+		vm.OpCall, vm.OpHalt,
+		vm.OpPushInt, vm.OpPushInt, vm.OpSub, vm.OpPushInt, vm.OpSub, vm.OpPop,
+		vm.OpReturn,
+	}, opcodes(prog.Code))
 }
