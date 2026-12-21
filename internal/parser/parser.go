@@ -734,9 +734,6 @@ func (p *Parser) parsePrimaryExpression() (ast.Expr, error) {
 		if _, err := p.expect(lex.TokenRParen); err != nil {
 			return nil, err
 		}
-		if call, ok := expr.(*ast.CallExpr); ok {
-			call.Parenthesized = true
-		}
 		return expr, nil
 
 	default:

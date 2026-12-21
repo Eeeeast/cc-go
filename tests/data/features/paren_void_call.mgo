@@ -1,0 +1,8 @@
+func ping() {
+    fmt.Println(1);
+}
+
+func main() {
+    (ping());
+    (fmt.Println(2));
+}

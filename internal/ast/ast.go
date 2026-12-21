@@ -286,10 +286,9 @@ func (n *BinaryExpr) exprNode()              {}
 func (n *BinaryExpr) ExprType() ValType      { return n.ValType }
 
 type CallExpr struct {
-	Callee        string
-	Args          []Expr
-	Parenthesized bool
-	SrcPos        lex.SrcPos
+	Callee string
+	Args   []Expr
+	SrcPos lex.SrcPos
 
 	ValType   ValType
 	IsBuiltin bool

@@ -426,16 +426,6 @@ func (p *typeCheckPass) VisitReturnStmt(n *ast.ReturnStmt) error {
 	return nil
 }
 
-func (p *typeCheckPass) VisitExprStmt(n *ast.ExprStmt) error {
-	if err := p.visit(n.Expr); err != nil {
-		return err
-	}
-	if call, ok := n.Expr.(*ast.CallExpr); ok && call.Parenthesized && call.ValType == ast.TypeVoid {
-		return newSemanticError(n.SrcPos, "void function call cannot be used inside parentheses")
-	}
-	return nil
-}
-
 func (p *typeCheckPass) VisitIntLiteral(n *ast.IntLiteral) error {
 	n.ValType = ast.TypeInt
 	return nil
