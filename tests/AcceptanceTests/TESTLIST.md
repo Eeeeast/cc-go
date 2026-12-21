@@ -3,14 +3,17 @@
 ## Успешные программы
 
 Базовые конструкции:
+
 - [x] `arith` — арифметика, приоритеты, скобки, унарный минус
 - [x] `variables` — объявление, инициализация, доступ, присваивание
 - [x] `globals` — глобальная переменная, изменение из функции
 - [x] `shadowing` — затенение во вложенном блоке
 - [x] `functions` — функции без параметров, с параметрами, с возвратом
 - [x] `builtins` — встроенные `abs`, `min`, `max`
+- [x] `paren_void_call` — вызовvoid-функции в скобках как инструкция-выражение
 
 Управляющие конструкции:
+
 - [x] `is_leap_year` — ветвление `if`/`else`
 - [x] `factorial` — цикл `for` с предусловием
 - [x] `fibonacci` — рекурсивный вызов
@@ -19,20 +22,24 @@
 - [x] `for_clause` — трёхчастный `for`
 
 Типы и данные:
+
 - [x] `bool_logic` — `bool`, `&&`, `||`, `!`, short-circuit
 - [x] `short_circuit` — побочный эффект правого операнда при short-circuit
 - [x] `two_numeric_types` — `int`, `float`, `toFloat`, `toInt`
 - [x] `sqrt_newton` — float-арифметика в цикле
 
 Прочее:
+
 - [x] `comments` — строчные и блочные комментарии
 
 ## Программы с ошибками
 
 Лексика/парсинг:
+
 - [x] `missing_semicolon` — отсутствие `;`
 
 Семантика — выражения:
+
 - [x] `arith_int_float` — смешение `int` и `float` в арифметике
 - [x] `mod_float` — `%` на `float`
 - [x] `logical_int` — `&&` на `int`
@@ -42,17 +49,21 @@
 - [x] `compare_type_mismatch` — `<`/`<=`/`>`/`>=` на операндах разных типов
 
 Семантика — инструкции:
+
 - [x] `if_int` — условие `if` не `bool`
 - [x] `for_int` — условие `for` не `bool`
 - [x] `break_outside` — `break` вне цикла
 - [x] `continue_outside` — `continue` вне цикла
 
 Семантика — переменные:
+
 - [x] `undeclared_read` — чтение неизвестной переменной
 - [x] `duplicate_var` — дубликат в одной области видимости
 - [x] `reserved_var` — зарезервированное имя
+- [x] `duplicate_global` — повторное объявление глобальной переменной
 
 Семантика — функции:
+
 - [x] `missing_main` — нет точки входа
 - [x] `main_params` — `main` с параметрами или возвратом
 - [x] `call_main` — явный вызов `main`
@@ -63,13 +74,21 @@
 - [x] `missing_return` — нет `return` на всех путях
 - [x] `void_returns_value` — `return expr` в `void`-функции
 - [x] `nonvoid_bare_return` — `return;` в не-`void`-функции
+- [x] `duplicate_func` — повторное объявление функции на верхнем уровне
+- [x] `reserved_func` — объявление функции с зарезервированным именем
+- [x] `reserved_param` — объявление параметра с зарезервированным именем
+- [x] `min_no_args` — вызов min без аргументов
+- [x] `max_no_args` — вызов max без аргументов
 
 Семантика — контекст типов:
+
 - [x] `init_type_mismatch` — несовпадение в инициализаторе
 - [x] `assign_type_mismatch` — несовпадение в присваивании
 - [x] `arg_type_mismatch` — несовпадение аргумента
+- [x] `return_type_mismatch` — возврат значения несовместимого типа
 
 Рантайм:
+
 - [x] `div0` — деление на ноль
 - [x] `int_add_overflow` — переполнение `int`
 - [x] `bad_int_input` — некорректный ввод `int`
