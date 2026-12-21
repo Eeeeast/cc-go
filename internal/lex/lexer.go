@@ -204,7 +204,8 @@ func (l *Lexer) matchChars(chars []rune) bool {
 
 func (l *Lexer) eatComment() {
 	for !l.eof() {
-		if l.eatCh() == '\n' {
+		ch := l.eatCh()
+		if ch == '\n' || ch == '\r' {
 			break
 		}
 	}

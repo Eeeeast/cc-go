@@ -170,6 +170,10 @@ func TestLexer(t *testing.T) {
 		{"/* comment */ x", []Token{tok(TokenIdent, "x", 1, 15)}},
 		{"/* こんにちは */ x", []Token{tok(TokenIdent, "x", 1, 13)}},
 		{"/* a */ /* b */ x", []Token{tok(TokenIdent, "x", 1, 17)}},
+		{"// comment\nx", []Token{tok(TokenIdent, "x", 2, 1)}},
+		{"// comment\rx", []Token{tok(TokenIdent, "x", 1, 12)}},
+		{"// comment\r\nx", []Token{tok(TokenIdent, "x", 2, 1)}},
+		{"/* comment */ x", []Token{tok(TokenIdent, "x", 1, 15)}},
 
 		// разбиение двойных символов
 		{"++", []Token{tok(TokenPlus, "+", 1, 1), tok(TokenPlus, "+", 1, 2)}},
