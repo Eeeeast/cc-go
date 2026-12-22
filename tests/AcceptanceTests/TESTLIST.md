@@ -45,6 +45,7 @@
 Лексика/парсинг:
 
 - [x] `missing_semicolon` — отсутствие `;`
+- [x] `invalid_assign_paren` — цель присваивания в скобках `(a)[0] = 1;` (нарушение правила `assignable`)
 
 Семантика — выражения (правила 1, 2, 3):
 
@@ -127,4 +128,5 @@
 - [x] `tofloat_bad` — `toFloat("abc")`
 - [x] `tofloat_inf` — `toFloat("Inf")`
 - [x] `tofloat_nan` — `toFloat("NaN")`
-- [x] `make_negative` — `make(T, -1)`
+- [x] `make_len_negative` — `make(T, -1)`
+- [x] `make_len_too_large` — `make(T, 9223372036854775807)` (невозможно выделить массив)

@@ -9,6 +9,7 @@ const (
 	OpPushFloat
 	OpPushBool
 	OpPushString
+	OpPushDefault
 	OpDup
 	OpPop
 	OpAdd

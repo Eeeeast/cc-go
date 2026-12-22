@@ -87,21 +87,6 @@ func astTypeToVMKind(t *ast.Type) vm.ValueKind {
 	}
 }
 
-func (g *vmCodegen) emitDefaultValue(vt *ast.Type, pos lex.SrcPos) {
-	switch vt.Kind {
-	case ast.TypeInt:
-		g.emit(vm.OpPushInt, 0, pos)
-	case ast.TypeFloat:
-		g.emit(vm.OpPushFloat, int64(math.Float64bits(0.0)), pos)
-	case ast.TypeBool:
-		g.emit(vm.OpPushBool, 0, pos)
-	case ast.TypeString:
-		g.emit(vm.OpPushString, int64(g.addString("")), pos)
-	case ast.TypeArray:
-		g.emit(vm.OpNewArray, 0, pos)
-	}
-}
-
 func (g *vmCodegen) VisitProgram(n *ast.Program) error {
 	var globalVars []*ast.VarDecl
 	var funcDecls []*ast.FuncDecl
@@ -149,7 +134,7 @@ func (g *vmCodegen) VisitVarDecl(n *ast.VarDecl) error {
 			return err
 		}
 	} else {
-		g.emitDefaultValue(n.ValType, n.SrcPos)
+		g.emit(vm.OpPushDefault, int64(astTypeToVMKind(n.ValType)), n.SrcPos)
 	}
 	if n.IsGlobal {
 		g.emit(vm.OpStoreGlobal, int64(n.Slot), n.SrcPos)

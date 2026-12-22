@@ -305,7 +305,15 @@ func (p *Parser) parseStatement() (ast.Stmt, error) {
 	case lex.TokenLBrace:
 		return p.parseBlock()
 	default:
-		return p.parseAssignOrExprStatement()
+		startsWithIdent := p.curr.Type == lex.TokenIdent
+		expr, err := p.parseExpression()
+		if err != nil {
+			return nil, err
+		}
+		if p.curr.Type == lex.TokenAssign {
+			return p.parseAssignmentStatement(expr, startsWithIdent)
+		}
+		return p.parseExpressionStatement(expr)
 	}
 }
 
@@ -322,29 +330,46 @@ func isAssignable(expr ast.Expr) bool {
 	}
 }
 
-func (p *Parser) parseAssignOrExprStatement() (ast.Stmt, error) {
-	expr, err := p.parseExpression()
+// assignable = identifier , { "[" , expression , "]" } ;
+func (p *Parser) parseAssignable(expr ast.Expr, startsWithIdent bool) (ast.Expr, error) {
+	if !startsWithIdent || !isAssignable(expr) {
+		return nil, p.syntaxError(p.curr.Pos, "invalid assignment target")
+	}
+	return expr, nil
+}
+
+// assignment = assignable , "=" , expression ;
+func (p *Parser) parseAssignment(expr ast.Expr, startsWithIdent bool) (*ast.AssignStmt, error) {
+	target, err := p.parseAssignable(expr, startsWithIdent)
 	if err != nil {
 		return nil, err
 	}
-	if p.curr.Type == lex.TokenAssign {
-		if !isAssignable(expr) {
-			return nil, p.syntaxError(p.curr.Pos, "invalid assignment target")
-		}
-		err := p.advance()
-		if err != nil {
-			return nil, err
-		}
-		val, err := p.parseExpression()
-		if err != nil {
-			return nil, err
-		}
-		_, err = p.expect(lex.TokenSemicolon)
-		if err != nil {
-			return nil, err
-		}
-		return &ast.AssignStmt{Target: expr, Value: val, SrcPos: expr.Pos()}, nil
+	_, err = p.expect(lex.TokenAssign)
+	if err != nil {
+		return nil, err
 	}
+	val, err := p.parseExpression()
+	if err != nil {
+		return nil, err
+	}
+	return &ast.AssignStmt{Target: target, Value: val, SrcPos: target.Pos()}, nil
+}
+
+// assignment_statement = assignment , ";" ;
+func (p *Parser) parseAssignmentStatement(expr ast.Expr, startsWithIdent bool) (*ast.AssignStmt, error) {
+	assignStmt, err := p.parseAssignment(expr, startsWithIdent)
+	if err != nil {
+		return nil, err
+	}
+	_, err = p.expect(lex.TokenSemicolon)
+	if err != nil {
+		return nil, err
+	}
+	return assignStmt, nil
+}
+
+// expression_statement = expression , ";" ;
+func (p *Parser) parseExpressionStatement(expr ast.Expr) (*ast.ExprStmt, error) {
 	semiTok, err := p.expect(lex.TokenSemicolon)
 	if err != nil {
 		return nil, err
@@ -492,24 +517,13 @@ func (p *Parser) parseForClause() (ast.Stmt, ast.Expr, ast.Stmt, error) {
 		}
 
 	default:
+		startsWithIdent := p.curr.Type == lex.TokenIdent
 		expr, err := p.parseExpression()
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		if p.curr.Type == lex.TokenAssign {
-			if !isAssignable(expr) {
-				return nil, nil, nil, p.syntaxError(p.curr.Pos, "invalid assignment target")
-			}
-			err := p.advance()
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			val, err := p.parseExpression()
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			initStmt = &ast.AssignStmt{Target: expr, Value: val, SrcPos: expr.Pos()}
-			_, err = p.expect(lex.TokenSemicolon)
+			initStmt, err = p.parseAssignmentStatement(expr, startsWithIdent)
 			if err != nil {
 				return nil, nil, nil, err
 			}
@@ -517,12 +531,10 @@ func (p *Parser) parseForClause() (ast.Stmt, ast.Expr, ast.Stmt, error) {
 			// Цикл с предусловием: for expression { ... }
 			return nil, expr, nil, nil
 		} else {
-			semiTok := p.curr
-			err := p.advance()
+			initStmt, err = p.parseExpressionStatement(expr)
 			if err != nil {
 				return nil, nil, nil, err
 			}
-			initStmt = &ast.ExprStmt{Expr: expr, SrcPos: expr.Pos(), SemiPos: semiTok.Pos}
 		}
 	}
 
@@ -552,23 +564,13 @@ func (p *Parser) parseForClause() (ast.Stmt, ast.Expr, ast.Stmt, error) {
 
 // for_post = assignment | expression ;
 func (p *Parser) parseForPost() (ast.Stmt, error) {
+	startsWithIdent := p.curr.Type == lex.TokenIdent
 	expr, err := p.parseExpression()
 	if err != nil {
 		return nil, err
 	}
 	if p.curr.Type == lex.TokenAssign {
-		if !isAssignable(expr) {
-			return nil, p.syntaxError(p.curr.Pos, "invalid assignment target")
-		}
-		err = p.advance()
-		if err != nil {
-			return nil, err
-		}
-		val, err := p.parseExpression()
-		if err != nil {
-			return nil, err
-		}
-		return &ast.AssignStmt{Target: expr, Value: val, SrcPos: expr.Pos()}, nil
+		return p.parseAssignment(expr, startsWithIdent)
 	}
 	return &ast.ExprStmt{Expr: expr, SrcPos: expr.Pos(), SemiPos: expr.Pos()}, nil
 }
@@ -843,22 +845,14 @@ func (p *Parser) parsePrimaryExpression() (ast.Expr, error) {
 		return &ast.BoolLiteral{Value: false, SrcPos: tok.Pos}, nil
 
 	case lex.TokenLBracket:
-		typeRef, err := p.parseType()
-		if err != nil {
-			return nil, err
-		}
-		elems, err := p.parseBraceElements()
-		if err != nil {
-			return nil, err
-		}
-		return &ast.ArrayLiteral{Type: typeRef, Elements: elems, SrcPos: typeRef.SrcPos}, nil
+		return p.parseArrayLiteral()
 
 	case lex.TokenIdent:
 		if p.curr.Lexeme == "make" && p.peek.Type == lex.TokenLParen {
 			if p.inGlobalInit {
 				return nil, p.syntaxError(p.curr.Pos, "identifier %q is not allowed in global initializer", p.curr.Lexeme)
 			}
-			return p.parseMakeExpr()
+			return p.parseMakeCall()
 		}
 		if !p.noBraceLit && p.peek.Type == lex.TokenLBrace {
 			identTok, err := p.expect(lex.TokenIdent)
@@ -907,7 +901,21 @@ func (p *Parser) parsePrimaryExpression() (ast.Expr, error) {
 	}
 }
 
-func (p *Parser) parseMakeExpr() (*ast.MakeExpr, error) {
+// array_literal = "[" , "]" , type , "{" , [ argument_list ] , "}" ;
+func (p *Parser) parseArrayLiteral() (*ast.ArrayLiteral, error) {
+	typeRef, err := p.parseType()
+	if err != nil {
+		return nil, err
+	}
+	elems, err := p.parseBraceElements()
+	if err != nil {
+		return nil, err
+	}
+	return &ast.ArrayLiteral{Type: typeRef, Elements: elems, SrcPos: typeRef.SrcPos}, nil
+}
+
+// make_call = "make" , "(" , type , "," , expression , ")" ;
+func (p *Parser) parseMakeCall() (*ast.MakeExpr, error) {
 	makeTok, err := p.expect(lex.TokenIdent)
 	if err != nil {
 		return nil, err

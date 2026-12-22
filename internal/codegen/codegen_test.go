@@ -122,7 +122,7 @@ func TestGenerateGlobalVar(t *testing.T) {
 		prog := gen(t, "var g int; func main() {}")
 		require.Equal(t, 1, prog.NumGlobals)
 		require.Equal(t, []vm.OpCode{
-			vm.OpPushInt, vm.OpStoreGlobal,
+			vm.OpPushDefault, vm.OpStoreGlobal,
 			vm.OpCall, vm.OpHalt,
 			vm.OpReturn,
 		}, opcodes(prog.Code))
@@ -141,7 +141,7 @@ func TestGenerateGlobalVar(t *testing.T) {
 	t.Run("store in main", func(t *testing.T) {
 		prog := gen(t, "var g int; func main() { g = 10; }")
 		require.Equal(t, []vm.OpCode{
-			vm.OpPushInt, vm.OpStoreGlobal,
+			vm.OpPushDefault, vm.OpStoreGlobal,
 			vm.OpCall, vm.OpHalt,
 			vm.OpPushInt, vm.OpStoreGlobal,
 			vm.OpReturn,
@@ -164,7 +164,7 @@ func TestGenerateAssignment(t *testing.T) {
 	prog := gen(t, "func main() { var x int; x = 10; }")
 	require.Equal(t, []vm.OpCode{
 		vm.OpCall, vm.OpHalt,
-		vm.OpPushInt, vm.OpStoreLocal,
+		vm.OpPushDefault, vm.OpStoreLocal,
 		vm.OpPushInt, vm.OpStoreLocal,
 		vm.OpReturn,
 	}, opcodes(prog.Code))

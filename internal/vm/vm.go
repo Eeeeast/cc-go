@@ -70,6 +70,7 @@ var opTable = [...]opHandler{
 	OpPushFloat:     (*VM).opPushFloat,
 	OpPushBool:      (*VM).opPushBool,
 	OpPushString:    (*VM).opPushString,
+	OpPushDefault:   (*VM).opPushDefault,
 	OpDup:           (*VM).opDup,
 	OpPop:           (*VM).opPop,
 	OpAdd:           makeBinOp(func(o *TypeOps, a, b Value, p lex.SrcPos) (Value, error) { return o.Add(a, b, p) }),
@@ -184,6 +185,11 @@ func (v *VM) opPushString(prog *Program, ins Instruction) (bool, error) {
 	return false, nil
 }
 
+func (v *VM) opPushDefault(_ *Program, ins Instruction) (bool, error) {
+	v.push(DefaultValue(ValueKind(ins.Arg)))
+	return false, nil
+}
+
 func (v *VM) opDup(_ *Program, ins Instruction) (bool, error) {
 	if len(v.stack) == 0 {
 		return false, newRuntimeError(ins.Pos, "stack underflow")
@@ -224,10 +230,18 @@ func (v *VM) opJumpIfTrue(_ *Program, ins Instruction) (bool, error) {
 	return false, nil
 }
 
-func (v *VM) opLoadGlobal(_ *Program, ins Instruction) (bool, error) {
-	idx := int(ins.Arg)
+func (v *VM) resolveGlobalSlot(arg int64, pos lex.SrcPos) (int, error) {
+	idx := int(arg)
 	if idx < 0 || idx >= len(v.globals) {
-		return false, newRuntimeError(ins.Pos, "invalid global slot %d", idx)
+		return 0, newRuntimeError(pos, "invalid global slot %d", idx)
+	}
+	return idx, nil
+}
+
+func (v *VM) opLoadGlobal(_ *Program, ins Instruction) (bool, error) {
+	idx, err := v.resolveGlobalSlot(ins.Arg, ins.Pos)
+	if err != nil {
+		return false, err
 	}
 	v.push(v.globals[idx])
 	return false, nil
@@ -238,40 +252,55 @@ func (v *VM) opStoreGlobal(_ *Program, ins Instruction) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	idx := int(ins.Arg)
-	if idx < 0 || idx >= len(v.globals) {
-		return false, newRuntimeError(ins.Pos, "invalid global slot %d", idx)
+	idx, err := v.resolveGlobalSlot(ins.Arg, ins.Pos)
+	if err != nil {
+		return false, err
 	}
 	v.globals[idx] = val
 	return false, nil
 }
 
-func (v *VM) opLoadLocal(_ *Program, ins Instruction) (bool, error) {
+func (v *VM) resolveLocalSlot(arg int64, pos lex.SrcPos, action string) (int, error) {
 	if len(v.frames) == 0 {
-		return false, newRuntimeError(ins.Pos, "local access outside function")
+		return 0, newRuntimeError(pos, "local %s outside function", action)
 	}
-	idx := v.frames[len(v.frames)-1].base + int(ins.Arg)
-	if ins.Arg < 0 || idx >= len(v.stack) {
-		return false, newRuntimeError(ins.Pos, "invalid local slot %d", ins.Arg)
+	idx := v.frames[len(v.frames)-1].base + int(arg)
+	if arg < 0 || idx >= len(v.stack) {
+		return 0, newRuntimeError(pos, "invalid local slot %d", arg)
+	}
+	return idx, nil
+}
+
+func (v *VM) opLoadLocal(_ *Program, ins Instruction) (bool, error) {
+	idx, err := v.resolveLocalSlot(ins.Arg, ins.Pos, "access")
+	if err != nil {
+		return false, err
 	}
 	v.push(v.stack[idx])
 	return false, nil
 }
 
 func (v *VM) opStoreLocal(_ *Program, ins Instruction) (bool, error) {
-	if len(v.frames) == 0 {
-		return false, newRuntimeError(ins.Pos, "local store outside function")
-	}
 	val, err := v.pop(ins.Pos)
 	if err != nil {
 		return false, err
 	}
-	idx := v.frames[len(v.frames)-1].base + int(ins.Arg)
-	if ins.Arg < 0 || idx >= len(v.stack) {
-		return false, newRuntimeError(ins.Pos, "invalid local slot %d", ins.Arg)
+	idx, err := v.resolveLocalSlot(ins.Arg, ins.Pos, "store")
+	if err != nil {
+		return false, err
 	}
 	v.stack[idx] = val
 	return false, nil
+}
+
+func allocValues(n int, pos lex.SrcPos) (elems []Value, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			elems = nil
+			err = newRuntimeError(pos, "cannot allocate array of length %d: %v", n, r)
+		}
+	}()
+	return make([]Value, n), nil
 }
 
 func (v *VM) opMakeArray(_ *Program, ins Instruction) (bool, error) {
@@ -282,8 +311,13 @@ func (v *VM) opMakeArray(_ *Program, ins Instruction) (bool, error) {
 	if lenVal.Int < 0 {
 		return false, newRuntimeError(ins.Pos, "negative array length %d", lenVal.Int)
 	}
-	n := int(lenVal.Int)
-	elems := make([]Value, n)
+	if lenVal.Int > int64(math.MaxInt) {
+		return false, newRuntimeError(ins.Pos, "array length %d out of range", lenVal.Int)
+	}
+	elems, err := allocValues(int(lenVal.Int), ins.Pos)
+	if err != nil {
+		return false, err
+	}
 	elemKind := ValueKind(ins.Arg)
 	for i := range elems {
 		elems[i] = DefaultValue(elemKind)
@@ -309,18 +343,26 @@ func (v *VM) opNewArray(_ *Program, ins Instruction) (bool, error) {
 	return false, nil
 }
 
+func resolveArrayIndex(arrVal, idxVal Value, pos lex.SrcPos) ([]Value, int, error) {
+	if arrVal.Kind != KindArray || arrVal.Arr == nil {
+		return nil, 0, newRuntimeError(pos, "cannot index non-array value")
+	}
+	arr := *arrVal.Arr
+	i := idxVal.Int
+	if i < 0 || i >= int64(len(arr)) {
+		return nil, 0, newRuntimeError(pos, "array index %d out of bounds [0:%d]", i, len(arr))
+	}
+	return arr, int(i), nil
+}
+
 func (v *VM) opIndexGet(_ *Program, ins Instruction) (bool, error) {
 	idxVal, arrVal, err := v.popTwo(ins.Pos)
 	if err != nil {
 		return false, err
 	}
-	if arrVal.Kind != KindArray || arrVal.Arr == nil {
-		return false, newRuntimeError(ins.Pos, "cannot index non-array value")
-	}
-	arr := *arrVal.Arr
-	i := idxVal.Int
-	if i < 0 || i >= int64(len(arr)) {
-		return false, newRuntimeError(ins.Pos, "array index %d out of bounds [0:%d]", i, len(arr))
+	arr, i, err := resolveArrayIndex(arrVal, idxVal, ins.Pos)
+	if err != nil {
+		return false, err
 	}
 	v.push(arr[i])
 	return false, nil
@@ -335,13 +377,9 @@ func (v *VM) opIndexSet(_ *Program, ins Instruction) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if arrVal.Kind != KindArray || arrVal.Arr == nil {
-		return false, newRuntimeError(ins.Pos, "cannot index non-array value")
-	}
-	arr := *arrVal.Arr
-	i := idxVal.Int
-	if i < 0 || i >= int64(len(arr)) {
-		return false, newRuntimeError(ins.Pos, "array index %d out of bounds [0:%d]", i, len(arr))
+	arr, i, err := resolveArrayIndex(arrVal, idxVal, ins.Pos)
+	if err != nil {
+		return false, err
 	}
 	arr[i] = val
 	return false, nil
@@ -368,30 +406,30 @@ func (v *VM) opCall(prog *Program, ins Instruction) (bool, error) {
 	return false, nil
 }
 
-func (v *VM) opReturn(_ *Program, ins Instruction) (bool, error) {
+func (v *VM) popFrame(pos lex.SrcPos) error {
 	if len(v.frames) == 0 {
-		return false, newRuntimeError(ins.Pos, "return outside function")
+		return newRuntimeError(pos, "return outside function")
 	}
 	frame := v.frames[len(v.frames)-1]
 	v.frames = v.frames[:len(v.frames)-1]
 	v.stack = v.stack[:frame.base]
 	v.ip = frame.retIP
-	return false, nil
+	return nil
+}
+
+func (v *VM) opReturn(_ *Program, ins Instruction) (bool, error) {
+	return false, v.popFrame(ins.Pos)
 }
 
 func (v *VM) opReturnVal(_ *Program, ins Instruction) (bool, error) {
-	if len(v.frames) == 0 {
-		return false, newRuntimeError(ins.Pos, "return outside function")
-	}
 	retVal, err := v.pop(ins.Pos)
 	if err != nil {
 		return false, err
 	}
-	frame := v.frames[len(v.frames)-1]
-	v.frames = v.frames[:len(v.frames)-1]
-	v.stack = v.stack[:frame.base]
+	if err := v.popFrame(ins.Pos); err != nil {
+		return false, err
+	}
 	v.push(retVal)
-	v.ip = frame.retIP
 	return false, nil
 }
 
@@ -660,24 +698,29 @@ func parseFiniteFloat(s string, pos lex.SrcPos, ctx string) (float64, error) {
 	return f, nil
 }
 
-func (v *VM) readInt(pos lex.SrcPos) (int64, error) {
+func (v *VM) readNonEmptyLine(pos lex.SrcPos, expected string) (string, error) {
 	trimmed, err := v.readLine(pos)
 	if err != nil {
-		return 0, err
+		return "", err
 	}
 	if trimmed == "" {
-		return 0, newRuntimeError(pos, "input error: expected integer, got empty line")
+		return "", newRuntimeError(pos, "input error: expected %s, got empty line", expected)
+	}
+	return trimmed, nil
+}
+
+func (v *VM) readInt(pos lex.SrcPos) (int64, error) {
+	trimmed, err := v.readNonEmptyLine(pos, "integer")
+	if err != nil {
+		return 0, err
 	}
 	return parseInt64String(trimmed, pos, "input error")
 }
 
 func (v *VM) readFloat(pos lex.SrcPos) (float64, error) {
-	trimmed, err := v.readLine(pos)
+	trimmed, err := v.readNonEmptyLine(pos, "float")
 	if err != nil {
 		return 0, err
-	}
-	if trimmed == "" {
-		return 0, newRuntimeError(pos, "input error: expected float, got empty line")
 	}
 	return parseFiniteFloat(trimmed, pos, "input error")
 }

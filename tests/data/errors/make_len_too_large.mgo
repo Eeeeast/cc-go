@@ -1,0 +1,4 @@
+func main() {
+    var a []int = make([]int, 9223372036854775807);
+    fmt.Println(len(a));
+}
