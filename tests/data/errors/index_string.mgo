@@ -1,0 +1,4 @@
+func main() {
+    var s string = "abc";
+    fmt.Println(s[0]);
+}
