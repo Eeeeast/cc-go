@@ -1,173 +1,108 @@
 package codegen
 
 import (
+	"errors"
 	"fmt"
-	"slices"
+	"math"
 
 	"compiler/internal/ast"
 	"compiler/internal/lex"
+	"compiler/internal/sema"
 	"compiler/internal/vm"
 )
 
-type CompileError struct {
-	Pos lex.SrcPos
-	Msg string
-}
-
-func (e *CompileError) Error() string {
-	return e.Pos.FormatError(e.Msg)
-}
-
-func newCompileError(pos lex.SrcPos, format string, args ...any) error {
-	return &CompileError{
-		Pos: pos,
-		Msg: fmt.Sprintf(format, args...),
-	}
-}
-
-type valType uint8
-
-const (
-	typeVoid valType = iota
-	typeInt
+var (
+	errUnexpectedUnaryOp  = errors.New("unexpected unary op")
+	errUnexpectedBinaryOp = errors.New("unexpected binary op")
+	errInvalidAssign      = errors.New("invalid assignment target")
+	errUnexpectedBuiltin  = errors.New("unexpected builtin function")
 )
 
-type builtinSpec struct {
-	op       vm.OpCode
-	minArity int
-	maxArity int // -1 для вариативных функций
-	retType  valType
-	passArgc bool
+type loopContext struct {
+	breakJumps    []int
+	continueJumps []int
 }
 
-var builtins = map[string]builtinSpec{
-	"fmt.Println": {op: vm.OpCallPrintln, minArity: 1, maxArity: 1, retType: typeVoid},
-	"fmt.ReadInt": {op: vm.OpCallReadInt, minArity: 0, maxArity: 0, retType: typeInt},
-	"abs":         {op: vm.OpCallAbs, minArity: 1, maxArity: 1, retType: typeInt},
-	"min":         {op: vm.OpCallMin, minArity: 1, maxArity: -1, retType: typeInt, passArgc: true},
-	"max":         {op: vm.OpCallMax, minArity: 1, maxArity: -1, retType: typeInt, passArgc: true},
+type vmCodegen struct {
+	code      []vm.Instruction
+	fnInfos   []vm.FuncInfo
+	strings   []string
+	stringIdx map[string]int
+	sem       *sema.Result
+	loops     []loopContext
 }
 
-var reservedNames = map[string]bool{
-	"main": true,
-	"int":  true,
-	"fmt":  true,
-	"abs":  true,
-	"min":  true,
-	"max":  true,
-}
+var _ ast.Visitor = (*vmCodegen)(nil)
 
-type funcSymbol struct {
-	index   int
-	arity   int
-	retType valType
-}
-
-type funcContext struct {
-	decl      *ast.FuncDecl
-	sym       funcSymbol
-	scopes    []map[string]int
-	nextLocal int
-}
-
-type VMCodegen struct {
-	code     []vm.Instruction
-	fnInfos  []vm.FuncInfo
-	globals  map[string]int
-	funcs    map[string]funcSymbol
-	curFunc  *funcContext
-	lastType valType
-}
-
-var _ ast.Visitor = (*VMCodegen)(nil)
-
-func New() *VMCodegen {
-	return &VMCodegen{}
-}
-
-func Generate(prog *ast.Program) (*vm.Program, error) {
-	return New().generate(prog)
-}
-
-func (g *VMCodegen) generate(prog *ast.Program) (*vm.Program, error) {
-	g.code = nil
-	g.fnInfos = nil
-	g.globals = make(map[string]int)
-	g.funcs = make(map[string]funcSymbol)
-	g.curFunc = nil
-	g.lastType = typeVoid
-
+func Generate(prog *ast.Program, sem *sema.Result) (*vm.Program, error) {
+	g := &vmCodegen{
+		sem:       sem,
+		fnInfos:   make([]vm.FuncInfo, sem.FuncCount),
+		stringIdx: make(map[string]int),
+	}
 	err := prog.Accept(g)
 	if err != nil {
 		return nil, err
 	}
-
 	return &vm.Program{
 		Code:       g.code,
 		Functions:  g.fnInfos,
-		NumGlobals: len(g.globals),
+		Strings:    g.strings,
+		NumGlobals: sem.NumGlobals,
 	}, nil
 }
 
-func (g *VMCodegen) emit(op vm.OpCode, arg int64, pos lex.SrcPos) {
-	g.code = append(g.code, vm.Instruction{Op: op, Arg: arg, Pos: pos})
+func (g *vmCodegen) addString(s string) int {
+	if idx, ok := g.stringIdx[s]; ok {
+		return idx
+	}
+	idx := len(g.strings)
+	g.strings = append(g.strings, s)
+	g.stringIdx[s] = idx
+	return idx
 }
 
-func (g *VMCodegen) VisitProgram(n *ast.Program) error {
+func (g *vmCodegen) emit(op vm.OpCode, arg int64, pos lex.SrcPos) int {
+	idx := len(g.code)
+	g.code = append(g.code, vm.Instruction{Op: op, Arg: arg, Pos: pos})
+	return idx
+}
+
+func (g *vmCodegen) patchJump(idx int, target int) {
+	g.code[idx].Arg = int64(target)
+}
+
+func astTypeToVMKind(t *ast.Type) vm.ValueKind {
+	switch t.Kind {
+	case ast.TypeFloat:
+		return vm.KindFloat
+	case ast.TypeBool:
+		return vm.KindBool
+	case ast.TypeString:
+		return vm.KindString
+	case ast.TypeArray:
+		return vm.KindArray
+	default:
+		return vm.KindInt
+	}
+}
+
+func (g *vmCodegen) VisitProgram(n *ast.Program) error {
 	var globalVars []*ast.VarDecl
 	var funcDecls []*ast.FuncDecl
 
 	for _, decl := range n.Decls {
 		switch d := decl.(type) {
 		case *ast.VarDecl:
-			if reservedNames[d.Name] {
-				return newCompileError(d.SrcPos, "cannot declare variable with reserved name %q", d.Name)
-			}
-			if _, exists := g.globals[d.Name]; exists {
-				return newCompileError(d.SrcPos, "global variable %q already declared", d.Name)
-			}
-			if _, exists := g.funcs[d.Name]; exists {
-				return newCompileError(d.SrcPos, "name %q conflicts with function", d.Name)
-			}
-			g.globals[d.Name] = len(g.globals)
 			globalVars = append(globalVars, d)
-
 		case *ast.FuncDecl:
-			if d.Name != "main" && reservedNames[d.Name] {
-				return newCompileError(d.SrcPos, "cannot declare function with reserved name %q", d.Name)
+			g.fnInfos[d.FuncIndex] = vm.FuncInfo{
+				Name:      d.Name,
+				Arity:     len(d.Params),
+				NumLocals: d.NumLocals,
 			}
-			if _, exists := g.funcs[d.Name]; exists {
-				return newCompileError(d.SrcPos, "function %q already declared", d.Name)
-			}
-			if _, exists := g.globals[d.Name]; exists {
-				return newCompileError(d.SrcPos, "name %q conflicts with global variable", d.Name)
-			}
-
-			retType := typeVoid
-			if d.ReturnType == "int" {
-				retType = typeInt
-			}
-			if d.Name == "main" && (len(d.Params) != 0 || retType != typeVoid) {
-				return newCompileError(d.SrcPos, "function 'main' must have no parameters and no return value")
-			}
-
-			idx := len(g.fnInfos)
-			g.funcs[d.Name] = funcSymbol{
-				index:   idx,
-				arity:   len(d.Params),
-				retType: retType,
-			}
-			g.fnInfos = append(g.fnInfos, vm.FuncInfo{
-				Name:  d.Name,
-				Arity: len(d.Params),
-			})
 			funcDecls = append(funcDecls, d)
 		}
-	}
-
-	mainSym, hasMain := g.funcs["main"]
-	if !hasMain {
-		return newCompileError(n.SrcPos, "missing entry point function 'main'")
 	}
 
 	for _, gv := range globalVars {
@@ -176,7 +111,7 @@ func (g *VMCodegen) VisitProgram(n *ast.Program) error {
 			return err
 		}
 	}
-	g.emit(vm.OpCall, int64(mainSym.index), n.SrcPos)
+	g.emit(vm.OpCall, int64(g.sem.MainIndex), n.SrcPos)
 	g.emit(vm.OpHalt, 0, n.SrcPos)
 
 	for _, fn := range funcDecls {
@@ -185,99 +120,43 @@ func (g *VMCodegen) VisitProgram(n *ast.Program) error {
 			return err
 		}
 	}
-
 	return nil
 }
 
-func (g *VMCodegen) VisitVarDecl(n *ast.VarDecl) error {
-	if g.curFunc == nil {
-		if n.Init == nil {
-			return nil
-		}
-		err := g.emitIntExpr(n.Init)
-		if err != nil {
-			return err
-		}
-		g.emit(vm.OpStoreGlobal, int64(g.globals[n.Name]), n.SrcPos)
-		return nil
-	}
+func (g *vmCodegen) VisitTypeDecl(*ast.TypeDecl) error {
+	return nil
+}
 
-	if reservedNames[n.Name] {
-		return newCompileError(n.SrcPos, "cannot declare variable with reserved name %q", n.Name)
-	}
-
+func (g *vmCodegen) VisitVarDecl(n *ast.VarDecl) error {
 	if n.Init != nil {
-		err := g.emitIntExpr(n.Init)
+		err := n.Init.Accept(g)
 		if err != nil {
 			return err
 		}
 	} else {
-		g.emit(vm.OpPush, 0, n.SrcPos)
+		g.emit(vm.OpPushDefault, int64(astTypeToVMKind(n.ValType)), n.SrcPos)
 	}
-
-	curScope := g.curFunc.scopes[len(g.curFunc.scopes)-1]
-	if _, exists := curScope[n.Name]; exists {
-		return newCompileError(n.SrcPos, "variable %q already declared in this scope", n.Name)
+	if n.IsGlobal {
+		g.emit(vm.OpStoreGlobal, int64(n.Slot), n.SrcPos)
+	} else {
+		g.emit(vm.OpStoreLocal, int64(n.Slot), n.SrcPos)
 	}
-
-	slot := g.curFunc.nextLocal
-	g.curFunc.nextLocal++
-	curScope[n.Name] = slot
-
-	g.emit(vm.OpStoreLocal, int64(slot), n.SrcPos)
 	return nil
 }
 
-func (g *VMCodegen) VisitFuncDecl(n *ast.FuncDecl) error {
-	sym := g.funcs[n.Name]
-	g.fnInfos[sym.index].Addr = len(g.code)
-
-	rootScope := make(map[string]int, len(n.Params))
-	ctx := &funcContext{
-		decl:   n,
-		sym:    sym,
-		scopes: []map[string]int{rootScope},
+func (g *vmCodegen) VisitFuncDecl(n *ast.FuncDecl) error {
+	g.fnInfos[n.FuncIndex].Addr = len(g.code)
+	err := n.Body.Accept(g)
+	if err != nil {
+		return err
 	}
-
-	for _, param := range n.Params {
-		if reservedNames[param.Name] {
-			return newCompileError(param.SrcPos, "cannot declare parameter with reserved name %q", param.Name)
-		}
-		if _, exists := rootScope[param.Name]; exists {
-			return newCompileError(param.SrcPos, "duplicate parameter %q", param.Name)
-		}
-		rootScope[param.Name] = ctx.nextLocal
-		ctx.nextLocal++
-	}
-
-	g.curFunc = ctx
-	defer func() { g.curFunc = nil }()
-
-	for _, stmt := range n.Body.Stmts {
-		err := stmt.Accept(g)
-		if err != nil {
-			return err
-		}
-	}
-
-	if sym.retType == typeInt {
-		if !blockAlwaysReturns(n.Body) {
-			return newCompileError(n.SrcPos, "function %q must return a value", n.Name)
-		}
-	} else {
+	if n.RetType.IsVoid() {
 		g.emit(vm.OpReturn, 0, n.Body.SrcPos)
 	}
-
-	g.fnInfos[sym.index].NumLocals = ctx.nextLocal
 	return nil
 }
 
-func (g *VMCodegen) VisitBlockStmt(n *ast.BlockStmt) error {
-	g.curFunc.scopes = append(g.curFunc.scopes, make(map[string]int))
-	defer func() {
-		g.curFunc.scopes = g.curFunc.scopes[:len(g.curFunc.scopes)-1]
-	}()
-
+func (g *vmCodegen) VisitBlockStmt(n *ast.BlockStmt) error {
 	for _, stmt := range n.Stmts {
 		err := stmt.Accept(g)
 		if err != nil {
@@ -287,36 +166,131 @@ func (g *VMCodegen) VisitBlockStmt(n *ast.BlockStmt) error {
 	return nil
 }
 
-func (g *VMCodegen) VisitAssignStmt(n *ast.AssignStmt) error {
-	slot, isLocal, ok := g.resolveVar(n.Name)
-	if !ok {
-		return newCompileError(n.SrcPos, "undeclared variable %q", n.Name)
-	}
-	err := g.emitIntExpr(n.Value)
+func (g *vmCodegen) VisitIfStmt(n *ast.IfStmt) error {
+	err := n.Cond.Accept(g)
 	if err != nil {
 		return err
 	}
-	if isLocal {
-		g.emit(vm.OpStoreLocal, int64(slot), n.SrcPos)
-	} else {
-		g.emit(vm.OpStoreGlobal, int64(slot), n.SrcPos)
+	jumpToElse := g.emit(vm.OpJumpIfFalse, 0, n.Cond.Pos())
+	err = n.Then.Accept(g)
+	if err != nil {
+		return err
+	}
+	if n.Else == nil {
+		g.patchJump(jumpToElse, len(g.code))
+		return nil
+	}
+	jumpToEnd := g.emit(vm.OpJump, 0, n.SrcPos)
+	g.patchJump(jumpToElse, len(g.code))
+	err = n.Else.Accept(g)
+	if err != nil {
+		return err
+	}
+	g.patchJump(jumpToEnd, len(g.code))
+	return nil
+}
+
+func (g *vmCodegen) VisitForStmt(n *ast.ForStmt) error {
+	if n.Init != nil {
+		err := n.Init.Accept(g)
+		if err != nil {
+			return err
+		}
+	}
+
+	condAddr := len(g.code)
+	exitJump := -1
+	if n.Cond != nil {
+		err := n.Cond.Accept(g)
+		if err != nil {
+			return err
+		}
+		exitJump = g.emit(vm.OpJumpIfFalse, 0, n.Cond.Pos())
+	}
+
+	g.loops = append(g.loops, loopContext{})
+	err := n.Body.Accept(g)
+	if err != nil {
+		return err
+	}
+	ctx := g.loops[len(g.loops)-1]
+	g.loops = g.loops[:len(g.loops)-1]
+
+	postAddr := len(g.code)
+	for _, j := range ctx.continueJumps {
+		g.patchJump(j, postAddr)
+	}
+	if n.Post != nil {
+		err := n.Post.Accept(g)
+		if err != nil {
+			return err
+		}
+	}
+	g.emit(vm.OpJump, int64(condAddr), n.SrcPos)
+
+	endAddr := len(g.code)
+	if exitJump >= 0 {
+		g.patchJump(exitJump, endAddr)
+	}
+	for _, j := range ctx.breakJumps {
+		g.patchJump(j, endAddr)
 	}
 	return nil
 }
 
-func (g *VMCodegen) VisitReturnStmt(n *ast.ReturnStmt) error {
-	if g.curFunc.sym.retType == typeVoid {
-		if n.Value != nil {
-			return newCompileError(n.SrcPos, "function %q does not return a value", g.curFunc.decl.Name)
+func (g *vmCodegen) VisitBreakStmt(n *ast.BreakStmt) error {
+	j := g.emit(vm.OpJump, 0, n.SrcPos)
+	top := &g.loops[len(g.loops)-1]
+	top.breakJumps = append(top.breakJumps, j)
+	return nil
+}
+
+func (g *vmCodegen) VisitContinueStmt(n *ast.ContinueStmt) error {
+	j := g.emit(vm.OpJump, 0, n.SrcPos)
+	top := &g.loops[len(g.loops)-1]
+	top.continueJumps = append(top.continueJumps, j)
+	return nil
+}
+
+func (g *vmCodegen) VisitAssignStmt(n *ast.AssignStmt) error {
+	switch target := n.Target.(type) {
+	case *ast.IdentExpr:
+		err := n.Value.Accept(g)
+		if err != nil {
+			return err
 		}
+		if target.IsGlobal {
+			g.emit(vm.OpStoreGlobal, int64(target.Slot), n.SrcPos)
+		} else {
+			g.emit(vm.OpStoreLocal, int64(target.Slot), n.SrcPos)
+		}
+		return nil
+	case *ast.IndexExpr:
+		err := target.Target.Accept(g)
+		if err != nil {
+			return err
+		}
+		err = target.Index.Accept(g)
+		if err != nil {
+			return err
+		}
+		err = n.Value.Accept(g)
+		if err != nil {
+			return err
+		}
+		g.emit(vm.OpIndexSet, 0, n.SrcPos)
+		return nil
+	default:
+		return errInvalidAssign
+	}
+}
+
+func (g *vmCodegen) VisitReturnStmt(n *ast.ReturnStmt) error {
+	if n.Value == nil {
 		g.emit(vm.OpReturn, 0, n.SrcPos)
 		return nil
 	}
-
-	if n.Value == nil {
-		return newCompileError(n.SrcPos, "function %q must return an int value", g.curFunc.decl.Name)
-	}
-	err := g.emitIntExpr(n.Value)
+	err := n.Value.Accept(g)
 	if err != nil {
 		return err
 	}
@@ -324,65 +298,129 @@ func (g *VMCodegen) VisitReturnStmt(n *ast.ReturnStmt) error {
 	return nil
 }
 
-func (g *VMCodegen) VisitExprStmt(n *ast.ExprStmt) error {
+func (g *vmCodegen) VisitExprStmt(n *ast.ExprStmt) error {
 	err := n.Expr.Accept(g)
 	if err != nil {
 		return err
 	}
-	if g.lastType == typeVoid {
-		if call, ok := n.Expr.(*ast.CallExpr); ok && call.Parenthesized {
-			return newCompileError(n.SrcPos, "void function call cannot be used inside parentheses")
+	if !n.Expr.ExprType().IsVoid() {
+		g.emit(vm.OpPop, 0, n.SemiPos)
+	}
+	return nil
+}
+
+func (g *vmCodegen) VisitIntLiteral(n *ast.IntLiteral) error {
+	g.emit(vm.OpPushInt, n.Value, n.SrcPos)
+	return nil
+}
+
+func (g *vmCodegen) VisitFloatLiteral(n *ast.FloatLiteral) error {
+	g.emit(vm.OpPushFloat, int64(math.Float64bits(n.Value)), n.SrcPos)
+	return nil
+}
+
+func (g *vmCodegen) VisitBoolLiteral(n *ast.BoolLiteral) error {
+	var arg int64
+	if n.Value {
+		arg = 1
+	}
+	g.emit(vm.OpPushBool, arg, n.SrcPos)
+	return nil
+}
+
+func (g *vmCodegen) VisitStringLiteral(n *ast.StringLiteral) error {
+	g.emit(vm.OpPushString, int64(g.addString(n.Value)), n.SrcPos)
+	return nil
+}
+
+func (g *vmCodegen) VisitArrayLiteral(n *ast.ArrayLiteral) error {
+	for _, el := range n.Elements {
+		err := el.Accept(g)
+		if err != nil {
+			return err
 		}
-		return nil
 	}
-	g.emit(vm.OpPop, 0, n.SemiPos)
+	g.emit(vm.OpNewArray, int64(len(n.Elements)), n.SrcPos)
 	return nil
 }
 
-func (g *VMCodegen) VisitIntLiteral(n *ast.IntLiteral) error {
-	g.emit(vm.OpPush, n.Value, n.SrcPos)
-	g.lastType = typeInt
+func (g *vmCodegen) VisitMakeExpr(n *ast.MakeExpr) error {
+	err := n.Len.Accept(g)
+	if err != nil {
+		return err
+	}
+	g.emit(vm.OpMakeArray, int64(astTypeToVMKind(n.ValType.Elem)), n.SrcPos)
 	return nil
 }
 
-func (g *VMCodegen) VisitIdentExpr(n *ast.IdentExpr) error {
-	slot, isLocal, ok := g.resolveVar(n.Name)
-	if !ok {
-		return newCompileError(n.SrcPos, "undeclared variable %q", n.Name)
+func (g *vmCodegen) VisitIndexExpr(n *ast.IndexExpr) error {
+	err := n.Target.Accept(g)
+	if err != nil {
+		return err
 	}
-	if isLocal {
-		g.emit(vm.OpLoadLocal, int64(slot), n.SrcPos)
+	err = n.Index.Accept(g)
+	if err != nil {
+		return err
+	}
+	g.emit(vm.OpIndexGet, 0, n.SrcPos)
+	return nil
+}
+
+func (g *vmCodegen) VisitIdentExpr(n *ast.IdentExpr) error {
+	if n.IsGlobal {
+		g.emit(vm.OpLoadGlobal, int64(n.Slot), n.SrcPos)
 	} else {
-		g.emit(vm.OpLoadGlobal, int64(slot), n.SrcPos)
+		g.emit(vm.OpLoadLocal, int64(n.Slot), n.SrcPos)
 	}
-	g.lastType = typeInt
 	return nil
 }
 
-func (g *VMCodegen) VisitUnaryExpr(n *ast.UnaryExpr) error {
-	err := g.emitIntExpr(n.Operand)
+func (g *vmCodegen) VisitUnaryExpr(n *ast.UnaryExpr) error {
+	err := n.Operand.Accept(g)
 	if err != nil {
 		return err
 	}
 	switch n.Op {
 	case lex.TokenMinus:
 		g.emit(vm.OpNeg, 0, n.SrcPos)
-		g.lastType = typeInt
-		return nil
+	case lex.TokenNot:
+		g.emit(vm.OpNot, 0, n.SrcPos)
 	default:
-		return newCompileError(n.SrcPos, "unsupported unary operator %d", n.Op)
+		return fmt.Errorf("%w: %d", errUnexpectedUnaryOp, n.Op)
 	}
+	return nil
 }
 
-func (g *VMCodegen) VisitBinaryExpr(n *ast.BinaryExpr) error {
-	err := g.emitIntExpr(n.Left)
+func (g *vmCodegen) VisitBinaryExpr(n *ast.BinaryExpr) error {
+	if n.Op == lex.TokenAnd || n.Op == lex.TokenOr {
+		err := n.Left.Accept(g)
+		if err != nil {
+			return err
+		}
+		g.emit(vm.OpDup, 0, n.SrcPos)
+		jumpOp := vm.OpJumpIfFalse
+		if n.Op == lex.TokenOr {
+			jumpOp = vm.OpJumpIfTrue
+		}
+		endJump := g.emit(jumpOp, 0, n.SrcPos)
+		g.emit(vm.OpPop, 0, n.SrcPos)
+		err = n.Right.Accept(g)
+		if err != nil {
+			return err
+		}
+		g.patchJump(endJump, len(g.code))
+		return nil
+	}
+
+	err := n.Left.Accept(g)
 	if err != nil {
 		return err
 	}
-	err = g.emitIntExpr(n.Right)
+	err = n.Right.Accept(g)
 	if err != nil {
 		return err
 	}
+
 	switch n.Op {
 	case lex.TokenPlus:
 		g.emit(vm.OpAdd, 0, n.SrcPos)
@@ -394,98 +432,65 @@ func (g *VMCodegen) VisitBinaryExpr(n *ast.BinaryExpr) error {
 		g.emit(vm.OpDiv, 0, n.SrcPos)
 	case lex.TokenPercent:
 		g.emit(vm.OpMod, 0, n.SrcPos)
+	case lex.TokenEq:
+		g.emit(vm.OpEq, 0, n.SrcPos)
+	case lex.TokenNotEq:
+		g.emit(vm.OpNeq, 0, n.SrcPos)
+	case lex.TokenLt:
+		g.emit(vm.OpLt, 0, n.SrcPos)
+	case lex.TokenLtEq:
+		g.emit(vm.OpLte, 0, n.SrcPos)
+	case lex.TokenGt:
+		g.emit(vm.OpGt, 0, n.SrcPos)
+	case lex.TokenGtEq:
+		g.emit(vm.OpGte, 0, n.SrcPos)
 	default:
-		return newCompileError(n.SrcPos, "unsupported binary operator %d", n.Op)
+		return fmt.Errorf("%w: %d", errUnexpectedBinaryOp, n.Op)
 	}
-	g.lastType = typeInt
 	return nil
 }
 
-func (g *VMCodegen) VisitCallExpr(n *ast.CallExpr) error {
-	if n.Callee == "main" {
-		return newCompileError(n.SrcPos, "explicit call to 'main' is forbidden")
-	}
-
-	if spec, ok := builtins[n.Callee]; ok {
-		argc := len(n.Args)
-		if argc < spec.minArity || (spec.maxArity >= 0 && argc > spec.maxArity) {
-			if spec.maxArity < 0 {
-				return newCompileError(n.SrcPos, "function %q expects at least %d argument(s), got %d", n.Callee, spec.minArity, argc)
-			}
-			return newCompileError(n.SrcPos, "function %q expects %d argument(s), got %d", n.Callee, spec.minArity, argc)
-		}
-		for _, arg := range n.Args {
-			err := g.emitIntExpr(arg)
-			if err != nil {
-				return err
-			}
-		}
-		var opArg int64
-		if spec.passArgc {
-			opArg = int64(argc)
-		}
-		g.emit(spec.op, opArg, n.SrcPos)
-		g.lastType = spec.retType
-		return nil
-	}
-
-	if _, _, ok := g.resolveVar(n.Callee); ok {
-		return newCompileError(n.SrcPos, "cannot call non-function variable %q", n.Callee)
-	}
-
-	sym, ok := g.funcs[n.Callee]
-	if !ok {
-		return newCompileError(n.SrcPos, "unknown function %q", n.Callee)
-	}
-	if len(n.Args) != sym.arity {
-		return newCompileError(n.SrcPos, "function %q expects %d argument(s), got %d", n.Callee, sym.arity, len(n.Args))
-	}
+func (g *vmCodegen) VisitCallExpr(n *ast.CallExpr) error {
 	for _, arg := range n.Args {
-		err := g.emitIntExpr(arg)
+		err := arg.Accept(g)
 		if err != nil {
 			return err
 		}
 	}
-	g.emit(vm.OpCall, int64(sym.index), n.SrcPos)
-	g.lastType = sym.retType
+	if !n.IsBuiltin {
+		g.emit(vm.OpCall, int64(n.FuncIndex), n.SrcPos)
+		return nil
+	}
+
+	switch n.Callee {
+	case sema.NamePrintln:
+		g.emit(vm.OpCallPrintln, 0, n.SrcPos)
+	case sema.NameReadInt:
+		g.emit(vm.OpCallReadInt, 0, n.SrcPos)
+	case sema.NameReadFloat:
+		g.emit(vm.OpCallReadFloat, 0, n.SrcPos)
+	case sema.NameReadLine:
+		g.emit(vm.OpCallReadLine, 0, n.SrcPos)
+	case sema.NameAbs:
+		g.emit(vm.OpCallAbs, 0, n.SrcPos)
+	case sema.NameMin:
+		g.emit(vm.OpCallMin, int64(len(n.Args)), n.SrcPos)
+	case sema.NameMax:
+		g.emit(vm.OpCallMax, int64(len(n.Args)), n.SrcPos)
+	case sema.NameToFloat:
+		g.emit(vm.OpCallToFloat, 0, n.SrcPos)
+	case sema.NameToInt:
+		g.emit(vm.OpCallToInt, 0, n.SrcPos)
+	case sema.NameToString:
+		g.emit(vm.OpCallToString, 0, n.SrcPos)
+	case sema.NameLen:
+		g.emit(vm.OpCallLen, 0, n.SrcPos)
+	case sema.NameSubstr:
+		g.emit(vm.OpCallSubstr, 0, n.SrcPos)
+	case sema.NameAppend:
+		g.emit(vm.OpCallAppend, 0, n.SrcPos)
+	default:
+		return fmt.Errorf("%w: %s", errUnexpectedBuiltin, n.Callee)
+	}
 	return nil
-}
-
-func (g *VMCodegen) emitIntExpr(expr ast.Expr) error {
-	err := expr.Accept(g)
-	if err != nil {
-		return err
-	}
-	if g.lastType != typeInt {
-		return newCompileError(expr.Pos(), "void function call cannot be used as a value")
-	}
-	return nil
-}
-
-func (g *VMCodegen) resolveVar(name string) (slot int, isLocal bool, ok bool) {
-	if g.curFunc != nil {
-		for _, v := range slices.Backward(g.curFunc.scopes) {
-			if slot, exists := v[name]; exists {
-				return slot, true, true
-			}
-		}
-	}
-	if slot, exists := g.globals[name]; exists {
-		return slot, false, true
-	}
-	return 0, false, false
-}
-
-func blockAlwaysReturns(b *ast.BlockStmt) bool {
-	for _, stmt := range b.Stmts {
-		switch s := stmt.(type) {
-		case *ast.ReturnStmt:
-			return true
-		case *ast.BlockStmt:
-			if blockAlwaysReturns(s) {
-				return true
-			}
-		}
-	}
-	return false
 }

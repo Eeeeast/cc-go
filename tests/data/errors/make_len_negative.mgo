@@ -1,0 +1,4 @@
+func main() {
+    var a []int = make([]int, -1);
+    fmt.Println(a);
+}

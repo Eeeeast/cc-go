@@ -1,0 +1,5 @@
+type Num int;
+
+func main() {
+    Num{1};
+}

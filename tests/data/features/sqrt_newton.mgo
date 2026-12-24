@@ -1,0 +1,9 @@
+func main() {
+    var x float = fmt.ReadFloat();
+    var g float = x;
+    var eps float = 0.000001;
+    for abs(g * g - x) > eps {
+        g = (g + x / g) / 2.0;
+    }
+    fmt.Println(toInt(g * 1000.0));
+}

@@ -1,0 +1,23 @@
+type Ints []int;
+type Matrix [][]int;
+
+func setFirst(a Ints, v int) {
+    a[0] = v;
+}
+
+func main() {
+    var a Ints = Ints{1, 2, 3};
+    setFirst(a, 10);
+    fmt.Println(a);
+
+    var b Ints = append(a, 4);
+    fmt.Println(len(a));
+    fmt.Println(len(b));
+    fmt.Println(b);
+
+    var m Matrix = make(Matrix, 2);
+    m[0] = []int{1, 2};
+    m[1] = make([]int, 2);
+    m[1][1] = 9;
+    fmt.Println(m);
+}

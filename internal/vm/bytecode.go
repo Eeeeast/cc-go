@@ -5,7 +5,12 @@ import "compiler/internal/lex"
 type OpCode uint8
 
 const (
-	OpPush OpCode = iota
+	OpPushInt OpCode = iota
+	OpPushFloat
+	OpPushBool
+	OpPushString
+	OpPushDefault
+	OpDup
 	OpPop
 	OpAdd
 	OpSub
@@ -13,19 +18,41 @@ const (
 	OpDiv
 	OpMod
 	OpNeg
+	OpNot
+	OpEq
+	OpNeq
+	OpLt
+	OpLte
+	OpGt
+	OpGte
+	OpJump
+	OpJumpIfFalse
+	OpJumpIfTrue
 	OpLoadGlobal
 	OpStoreGlobal
 	OpLoadLocal
 	OpStoreLocal
+	OpMakeArray
+	OpNewArray
+	OpIndexGet
+	OpIndexSet
 	OpCall
 	OpReturn
 	OpReturnVal
 	OpHalt
 	OpCallPrintln
 	OpCallReadInt
+	OpCallReadFloat
+	OpCallReadLine
 	OpCallAbs
 	OpCallMin
 	OpCallMax
+	OpCallToFloat
+	OpCallToInt
+	OpCallToString
+	OpCallLen
+	OpCallSubstr
+	OpCallAppend
 )
 
 type Instruction struct {
@@ -44,5 +71,6 @@ type FuncInfo struct {
 type Program struct {
 	Code       []Instruction
 	Functions  []FuncInfo
+	Strings    []string
 	NumGlobals int
 }

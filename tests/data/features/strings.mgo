@@ -1,0 +1,13 @@
+func main() {
+    var a string = "こんにちは";
+    var b string = a + "世界";
+    fmt.Println(b);
+    fmt.Println(len(b));
+    fmt.Println(substr(b, 0, 5));
+    fmt.Println(toInt("42") + 8);
+    fmt.Println(toFloat("1.5") + 0.5);
+    fmt.Println("n=" + toString(7) + ", ok=" + toString(true));
+    fmt.Println("abc" < "abd");
+    var line string = fmt.ReadLine();
+    fmt.Println(line);
+}

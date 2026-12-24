@@ -12,6 +12,7 @@ const (
 
 	TokenIdent
 	TokenInt
+	TokenFloat
 	TokenString
 
 	// Ключевые слова
@@ -22,7 +23,6 @@ const (
 	TokenKwIf
 	TokenKwElse
 	TokenKwFunc
-	TokenKwStruct
 	TokenKwReturn
 	TokenKwTrue
 	TokenKwFalse
@@ -37,7 +37,6 @@ const (
 	TokenSlash   // /
 	TokenPercent // %
 	TokenAssign  // =
-	TokenColonEq // :=
 	TokenEq      // ==
 	TokenNotEq   // !=
 	TokenLt      // <

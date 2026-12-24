@@ -1,0 +1,13 @@
+func sumDigits(n int) int {
+	var sum int = 0;
+	for n!=0 {
+		sum = sum+abs(n%10);
+		n = n/10;
+	}
+	return sum;
+}
+
+func main() {
+	var n int = fmt.ReadInt();
+	fmt.Println(sumDigits(n));
+}

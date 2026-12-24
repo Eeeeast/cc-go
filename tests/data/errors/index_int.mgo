@@ -1,0 +1,4 @@
+func main() {
+    var x int = 5;
+    fmt.Println(x[0]);
+}

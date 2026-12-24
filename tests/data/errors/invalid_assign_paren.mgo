@@ -1,0 +1,4 @@
+func main() {
+    var a []int = []int{0};
+    (a)[0] = 1;
+}

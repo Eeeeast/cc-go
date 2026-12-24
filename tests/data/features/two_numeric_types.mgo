@@ -1,0 +1,9 @@
+func main() {
+    var i int = 7;
+    var f float = 2.5;
+    var toF float = toFloat(i);
+    var toI int = toInt(f);
+    fmt.Println(toF);
+    fmt.Println(toI);
+    fmt.Println(toF + f);
+}

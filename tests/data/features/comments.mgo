@@ -1,0 +1,11 @@
+// Line comment at the top
+/* Block comment before func */
+func main() {
+    // Comment inside body
+    fmt.Println(42); // trailing
+    /* Multi
+       line
+       block */
+    var x int = 10;
+    fmt.Println(x);
+}

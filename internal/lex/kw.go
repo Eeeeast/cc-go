@@ -8,7 +8,7 @@ import (
 const daRoot = 1
 const daCapacity = 256
 
-type DoubleArrayTrie struct {
+type doubleArrayTrie struct {
 	base   []int
 	check  []int
 	output []TokenType
@@ -60,59 +60,57 @@ func findBase(check []int, keys []int) int {
 	}
 }
 
-func buildLanguageTrie() *DoubleArrayTrie {
-	entries := []trieEntry{
-		// Действия и декларации
-		{"for", TokenKwFor},
-		{"if", TokenKwIf},
-		{"else", TokenKwElse},
-		{"func", TokenKwFunc},
-		{"struct", TokenKwStruct},
-		{"return", TokenKwReturn},
-		{"type", TokenKwType},
-		{"var", TokenKwVar},
+var languageTrieEntries = []trieEntry{
+	// Действия и декларации
+	{"for", TokenKwFor},
+	{"if", TokenKwIf},
+	{"else", TokenKwElse},
+	{"func", TokenKwFunc},
+	{"return", TokenKwReturn},
+	{"type", TokenKwType},
+	{"var", TokenKwVar},
 
-		// Оператор
-		{"!", TokenNot},
+	// Оператор
+	{"!", TokenNot},
 
-		// Булевы константы
-		{"true", TokenKwTrue},
-		{"false", TokenKwFalse},
+	// Булевы константы
+	{"true", TokenKwTrue},
+	{"false", TokenKwFalse},
 
-		// Связки
-		{"+", TokenPlus},
-		{"-", TokenMinus},
-		{"*", TokenStar},
-		{"/", TokenSlash},
-		{"%", TokenPercent},
-		{"=", TokenAssign},
-		{":=", TokenColonEq},
-		{"==", TokenEq},
-		{"!=", TokenNotEq},
-		{"<", TokenLt},
-		{"<=", TokenLtEq},
-		{">", TokenGt},
-		{">=", TokenGtEq},
-		{"&&", TokenAnd},
-		{"||", TokenOr},
-		{".", TokenDot},
-		{",", TokenComma},
+	// Связки
+	{"+", TokenPlus},
+	{"-", TokenMinus},
+	{"*", TokenStar},
+	{"/", TokenSlash},
+	{"%", TokenPercent},
+	{"=", TokenAssign},
+	{"==", TokenEq},
+	{"!=", TokenNotEq},
+	{"<", TokenLt},
+	{"<=", TokenLtEq},
+	{">", TokenGt},
+	{">=", TokenGtEq},
+	{"&&", TokenAnd},
+	{"||", TokenOr},
+	{".", TokenDot},
+	{",", TokenComma},
 
-		// Терминаторы и разделители
-		{"break", TokenKwBreak},
-		{"continue", TokenKwContinue},
-		{";", TokenSemicolon},
-		{"(", TokenLParen},
-		{")", TokenRParen},
-		{"{", TokenLBrace},
-		{"}", TokenRBrace},
-		{"[", TokenLBracket},
-		{"]", TokenRBracket},
-	}
+	// Терминаторы и разделители
+	{"break", TokenKwBreak},
+	{"continue", TokenKwContinue},
+	{";", TokenSemicolon},
+	{"(", TokenLParen},
+	{")", TokenRParen},
+	{"{", TokenLBrace},
+	{"}", TokenRBrace},
+	{"[", TokenLBracket},
+	{"]", TokenRBracket},
+}
 
-	root := buildPrefixTree(entries)
+func buildLanguageTrie() *doubleArrayTrie {
+	root := buildPrefixTree(languageTrieEntries)
 
-	da := &DoubleArrayTrie{
+	da := &doubleArrayTrie{
 		base:   make([]int, daCapacity),
 		check:  make([]int, daCapacity),
 		output: make([]TokenType, daCapacity),
@@ -141,7 +139,7 @@ func buildLanguageTrie() *DoubleArrayTrie {
 	return da
 }
 
-func (d *DoubleArrayTrie) Step(state int, ch rune) (int, bool) {
+func (d *doubleArrayTrie) Step(state int, ch rune) (int, bool) {
 	if ch <= 0 || ch >= 128 || state <= 0 || state >= len(d.base) || d.base[state] == 0 {
 		return 0, false
 	}

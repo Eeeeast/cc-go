@@ -1,0 +1,3 @@
+func main() {
+    substr("abc", 2, 5);
+}

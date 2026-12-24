@@ -1,0 +1,17 @@
+func main() {
+    var n int = fmt.ReadInt();
+    var i int = 1;
+    var sum int = 0;
+    for i <= n {
+        if i % 2 == 0 {
+            i = i + 1;
+            continue;
+        }
+        if i > 7 {
+            break;
+        }
+        sum = sum + i;
+        i = i + 1;
+    }
+    fmt.Println(sum);
+}
